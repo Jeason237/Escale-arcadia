@@ -1,0 +1,6 @@
+{
+  "name": "Escale Arcadia",
+  "description": "Plateforme multi-jeux 2D (Le Phare, Marée Vive) avec classements hebdomadaires, Cosmos, parrainage et annonces joueurs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
