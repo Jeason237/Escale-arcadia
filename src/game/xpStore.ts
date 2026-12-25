@@ -1,4 +1,12 @@
-export type XpGameSource = 'phare' | 'surf';
+export type XpGameSource =
+  | 'phare'
+  | 'surf'
+  | 'blocks'
+  | 'cosmos2048'
+  | 'snake'
+  | 'brick'
+  | 'flappy'
+  | 'jump';
 
 export interface XpAwardEntry {
   id: string;
@@ -93,18 +101,44 @@ function safeInt(val: unknown): number {
   return typeof val === 'number' && Number.isFinite(val) ? Math.max(0, Math.floor(val)) : 0;
 }
 
+function createEmptyGameXp(): Record<XpGameSource, number> {
+  return {
+    phare: 0,
+    surf: 0,
+    blocks: 0,
+    cosmos2048: 0,
+    snake: 0,
+    brick: 0,
+    flappy: 0,
+    jump: 0,
+  };
+}
+
+function normalizeGameXp(raw?: Partial<Record<XpGameSource, number>>): Record<XpGameSource, number> {
+  return {
+    phare: safeInt(raw?.phare),
+    surf: safeInt(raw?.surf),
+    blocks: safeInt(raw?.blocks),
+    cosmos2048: safeInt(raw?.cosmos2048),
+    snake: safeInt(raw?.snake),
+    brick: safeInt(raw?.brick),
+    flappy: safeInt(raw?.flappy),
+    jump: safeInt(raw?.jump),
+  };
+}
+
 function createFreshState(weekKey: string, monthKey: string, totalXp = 0): XpState {
   return {
     weekKey,
     weeklyXp: 0,
-    weeklyByGame: { phare: 0, surf: 0 },
+    weeklyByGame: createEmptyGameXp(),
     gamesPlayedThisWeek: 0,
     monthKey,
     monthlyXp: 0,
-    monthlyByGame: { phare: 0, surf: 0 },
+    monthlyByGame: createEmptyGameXp(),
     gamesPlayedThisMonth: 0,
     totalXp,
-    totalByGame: { phare: 0, surf: 0 },
+    totalByGame: createEmptyGameXp(),
     gamesPlayedTotal: 0,
     history: [],
   };
@@ -124,9 +158,7 @@ export function loadXpState(): XpState {
     const sameMonth = parsed.monthKey ? parsed.monthKey === currentMonth : true;
 
     const weeklyXp = sameWeek ? safeInt(parsed.weeklyXp) : 0;
-    const weeklyByGame = sameWeek
-      ? { phare: safeInt(parsed.weeklyByGame?.phare), surf: safeInt(parsed.weeklyByGame?.surf) }
-      : { phare: 0, surf: 0 };
+    const weeklyByGame = sameWeek ? normalizeGameXp(parsed.weeklyByGame) : createEmptyGameXp();
     const gamesPlayedThisWeek = sameWeek ? safeInt(parsed.gamesPlayedThisWeek) : 0;
 
     // Seed monthly counters gracefully from weekly counters if upgrading from older save schema
@@ -137,9 +169,9 @@ export function loadXpState(): XpState {
       : 0;
     const monthlyByGame = sameMonth
       ? parsed.monthKey
-        ? { phare: safeInt(parsed.monthlyByGame?.phare), surf: safeInt(parsed.monthlyByGame?.surf) }
+        ? normalizeGameXp(parsed.monthlyByGame)
         : { ...weeklyByGame }
-      : { phare: 0, surf: 0 };
+      : createEmptyGameXp();
     const gamesPlayedThisMonth = sameMonth
       ? parsed.monthKey
         ? safeInt(parsed.gamesPlayedThisMonth)
@@ -147,10 +179,16 @@ export function loadXpState(): XpState {
       : 0;
 
     const totalByGame = parsed.totalByGame
-      ? { phare: safeInt(parsed.totalByGame.phare), surf: safeInt(parsed.totalByGame.surf) }
+      ? normalizeGameXp(parsed.totalByGame)
       : {
           phare: Math.max(monthlyByGame.phare, weeklyByGame.phare),
           surf: Math.max(monthlyByGame.surf, weeklyByGame.surf),
+          blocks: Math.max(monthlyByGame.blocks, weeklyByGame.blocks),
+          cosmos2048: Math.max(monthlyByGame.cosmos2048, weeklyByGame.cosmos2048),
+          snake: Math.max(monthlyByGame.snake, weeklyByGame.snake),
+          brick: Math.max(monthlyByGame.brick, weeklyByGame.brick),
+          flappy: Math.max(monthlyByGame.flappy, weeklyByGame.flappy),
+          jump: Math.max(monthlyByGame.jump, weeklyByGame.jump),
         };
     const gamesPlayedTotal = parsed.gamesPlayedTotal
       ? safeInt(parsed.gamesPlayedTotal)

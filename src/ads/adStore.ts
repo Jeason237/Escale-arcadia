@@ -197,7 +197,13 @@ export function getAdRemainingDays(ad: PromotedAd): number | null {
   if (expiresAt === null) return null;
   const diff = expiresAt - Date.now();
   if (diff <= 0) return 0;
-  return Math.ceil(diff / DAY_MS);
+  // Grace window avoids showing "2 jours" on a brand new 1-day ad when server clock is slightly ahead
+  const rawDays = Math.ceil((diff - 120_000) / DAY_MS);
+  const clamped =
+    typeof ad.durationDays === 'number' && ad.durationDays > 0
+      ? Math.min(ad.durationDays, rawDays)
+      : rawDays;
+  return Math.max(1, clamped);
 }
 
 export function getAdCtr(ad: PromotedAd): number {

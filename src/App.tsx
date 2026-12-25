@@ -28,15 +28,75 @@ import { addCosmos, pickSponsoredAdForRun, type PromotedAd } from './ads/adStore
 import { useAuth } from './contexts/AuthContext';
 import { recordCloudGameRun, savePendingReferralCode } from './lib/supabaseService';
 import { CosmosCoin } from './components/CosmosCoin';
-import { OfflineIndicator } from './components/OfflineIndicator';
-import { PlatformHub, type HubTab } from './components/PlatformHub';
+import { PlatformHub, type GameId, type HubTab } from './components/PlatformHub';
 import { SponsoredInterstitialModal } from './components/SponsoredInterstitialModal';
 import type { BossKind, HudSnapshot, UpgradeId } from './game/types';
 import TITLE_BACKDROP_WEBP from './assets/images/lighthouse_title_fast.webp';
 
-const SurfGameView = lazy(() =>
-  import('./components/SurfGameView').then((m) => ({ default: m.SurfGameView })),
+const loadPhareEngine = () => import('./game/engine');
+const loadSurfView = () => import('./components/SurfGameView');
+const loadBlocksView = () => import('./components/BlocksGameView');
+const loadCosmos2048View = () => import('./components/Cosmos2048View');
+const loadSnakeView = () => import('./components/SnakeGameView');
+const loadBrickView = () => import('./components/BrickGameView');
+const loadFlappyView = () => import('./components/FlappyGameView');
+const loadJumpView = () => import('./components/JumpGameView');
+
+const SurfGameView = lazy(() => loadSurfView().then((m) => ({ default: m.SurfGameView })));
+const BlocksGameView = lazy(() => loadBlocksView().then((m) => ({ default: m.BlocksGameView })));
+const Cosmos2048View = lazy(() =>
+  loadCosmos2048View().then((m) => ({ default: m.Cosmos2048View })),
 );
+const SnakeGameView = lazy(() => loadSnakeView().then((m) => ({ default: m.SnakeGameView })));
+const BrickGameView = lazy(() => loadBrickView().then((m) => ({ default: m.BrickGameView })));
+const FlappyGameView = lazy(() => loadFlappyView().then((m) => ({ default: m.FlappyGameView })));
+const JumpGameView = lazy(() => loadJumpView().then((m) => ({ default: m.JumpGameView })));
+
+const prefetchedGames = new Set<GameId>();
+function prefetchGame(game: GameId): void {
+  if (prefetchedGames.has(game)) return;
+  prefetchedGames.add(game);
+  switch (game) {
+    case 'phare':
+      void loadPhareEngine();
+      break;
+    case 'surf':
+      void loadSurfView();
+      break;
+    case 'blocks':
+      void loadBlocksView();
+      break;
+    case 'cosmos2048':
+      void loadCosmos2048View();
+      break;
+    case 'snake':
+      void loadSnakeView();
+      break;
+    case 'brick':
+      void loadBrickView();
+      break;
+    case 'flappy':
+      void loadFlappyView();
+      break;
+    case 'jump':
+      void loadJumpView();
+      break;
+  }
+}
+
+function GameLoadingFallback({ label, accent }: { label: string; accent: string }) {
+  return (
+    <div className="fixed inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-[#040714] text-[#F4F1EA]">
+      <div
+        className="h-8 w-8 rounded-full border-2 border-white/15 animate-spin"
+        style={{ borderTopColor: accent }}
+      />
+      <span className="font-editorial text-lg font-bold tracking-tight text-[#FAF8F4]">
+        {label}
+      </span>
+    </div>
+  );
+}
 
 const INITIAL_HUD: HudSnapshot = {
   state: 'TITLE_MENU',
@@ -128,12 +188,23 @@ function getBossColor(kind: BossKind): string {
 
 const ACTIVE_GAME_KEY = 'escale_active_game_v1';
 
-type ActiveGame = 'hub' | 'phare' | 'surf';
+type ActiveGame = 'hub' | GameId;
 
 function readInitialActiveGame(): ActiveGame {
   try {
     const val = window.sessionStorage.getItem(ACTIVE_GAME_KEY);
-    if (val === 'phare' || val === 'surf') return val;
+    if (
+      val === 'phare' ||
+      val === 'surf' ||
+      val === 'blocks' ||
+      val === 'cosmos2048' ||
+      val === 'snake' ||
+      val === 'brick' ||
+      val === 'flappy' ||
+      val === 'jump'
+    ) {
+      return val;
+    }
     return 'hub';
   } catch {
     return 'hub';
@@ -200,6 +271,45 @@ function AppContent() {
     detectAndApplyUrlReferral(getOrCreateUserCode());
   }, []);
 
+  // Warm top game chunks gently after first paint; remaining chunks prefetch on hover/touch
+  useEffect(() => {
+    const warmPrimary = () => {
+      prefetchGame('phare');
+      prefetchGame('surf');
+      prefetchGame('blocks');
+    };
+    const warmSecondary = () => {
+      prefetchGame('cosmos2048');
+      prefetchGame('snake');
+      prefetchGame('brick');
+      prefetchGame('flappy');
+      prefetchGame('jump');
+    };
+    let secondaryTimer: number | undefined;
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(() => {
+        warmPrimary();
+        secondaryTimer = window.setTimeout(warmSecondary, 1400);
+      }, { timeout: 1200 });
+      return () => {
+        w.cancelIdleCallback?.(id);
+        if (secondaryTimer) window.clearTimeout(secondaryTimer);
+      };
+    }
+    const timer = window.setTimeout(() => {
+      warmPrimary();
+      secondaryTimer = window.setTimeout(warmSecondary, 1400);
+    }, 450);
+    return () => {
+      window.clearTimeout(timer);
+      if (secondaryTimer) window.clearTimeout(secondaryTimer);
+    };
+  }, []);
+
   const handlePhareHud = (snapshot: HudSnapshot) => {
     const prev = prevPhareStateRef.current;
     prevPhareStateRef.current = snapshot.state;
@@ -212,7 +322,8 @@ function AppContent() {
         snapshot.rescuedTotal < 3 && nightsCompleted === 0
           ? 0
           : Math.floor(
-              (snapshot.rescuedTotal + nightsCompleted * 3 + snapshot.bossesDefeated * 7) / 9,
+              ((snapshot.rescuedTotal + nightsCompleted * 3 + snapshot.bossesDefeated * 7) * 1.5) /
+                9,
             );
       if (earned > 0) {
         addCosmos(earned);
@@ -278,7 +389,7 @@ function AppContent() {
   useEffect(() => {
     if (activeGame !== 'phare' || engineRef.current) return;
     let cancelled = false;
-    import('./game/engine').then(({ LighthouseGameEngine }) => {
+    loadPhareEngine().then(({ LighthouseGameEngine }) => {
       if (cancelled || engineRef.current) return;
       const canvas = canvasRef.current;
       if (!canvas) return;
@@ -369,6 +480,34 @@ function AppContent() {
     setActiveGame('surf');
   };
 
+  const handlePlayBlocksFromHub = () => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setActiveGame('blocks');
+  };
+
+  const handlePlayCosmos2048FromHub = () => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setActiveGame('cosmos2048');
+  };
+
+  const handlePlaySnakeFromHub = () => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setActiveGame('snake');
+  };
+
+  const launchGame = (game: GameId) => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setActiveGame(game);
+  };
+
   const handleStart = () => {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
@@ -440,7 +579,6 @@ function AppContent() {
         activeGame !== 'hub' ? 'touch-none' : ''
       }`}
     >
-      {!isHub && <OfflineIndicator variant="floating" />}
       {/* Title backdrop only mounted when Le Phare is active */}
       {activeGame === 'phare' && (
         <div
@@ -454,7 +592,7 @@ function AppContent() {
               src={TITLE_BACKDROP_WEBP}
               alt="Illustration d’un phare rayé blanc et rouge projetant un faisceau doré sur la mer"
               loading="eager"
-              decoding="async"
+              decoding="sync"
               fetchPriority="high"
               onError={() => setImageFailed(true)}
               className="w-full h-full object-cover object-[30%_center] sm:object-[35%_center]"
@@ -469,7 +607,7 @@ function AppContent() {
       <canvas
         ref={canvasRef}
         className={`relative z-10 block w-full h-full touch-none ${
-          isTitle || isHub ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          activeGame !== 'phare' || isTitle ? 'opacity-0 pointer-events-none' : 'opacity-100'
         }`}
         aria-label="Zone de jeu Le Phare"
       />
@@ -908,7 +1046,7 @@ function AppContent() {
                     <div>
                       <div className="font-semibold text-[#F4F1EA]">Les 4 capacités progressives</div>
                       <p className="mt-0.5 leading-relaxed text-[#CBD6DE]">
-                        À chaque aube, les mêmes 4 capacités évoluent progressivement : <strong className="text-[#F4F1EA]">Lentille</strong> (portée, largeur et brûlure), <strong className="text-[#F4F1EA]">Laser</strong> (durée et recharge du laser rouge), <strong className="text-[#F4F1EA]">Onde</strong> (vitesse et recul) et <strong className="text-[#F4F1EA]">Port</strong> (quai élargi, vitesse et +1 vie si blessé).
+                        À chaque aube, les mêmes 4 capacités évoluent progressivement : <strong className="text-[#F4F1EA]">Lentille</strong> (portée, largeur, ralentissement unique des brumes et des boss par la lumière simple, et brûlure), <strong className="text-[#F4F1EA]">Laser</strong> (durée et recharge du laser rouge), <strong className="text-[#F4F1EA]">Onde</strong> (vitesse et recul) et <strong className="text-[#F4F1EA]">Port</strong> (quai élargi, vitesse et +1 vie si blessé).
                       </p>
                     </div>
                   </div>
@@ -974,13 +1112,62 @@ function AppContent() {
           stats={savedStats}
           onPlayPhare={handlePlayFromHub}
           onPlaySurf={handlePlaySurfFromHub}
+          onPlayBlocks={handlePlayBlocksFromHub}
+          onPlayCosmos2048={handlePlayCosmos2048FromHub}
+          onPlaySnake={handlePlaySnakeFromHub}
+          onPlayBrick={() => launchGame('brick')}
+          onPlayFlappy={() => launchGame('flappy')}
+          onPlayJump={() => launchGame('jump')}
+          onPrefetchGame={prefetchGame}
         />
       )}
 
       {/* Marée Vive 2D Surf Runner */}
       {activeGame === 'surf' && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<GameLoadingFallback label="Marée Vive" accent="#FB923C" />}>
           <SurfGameView onExitToHub={handleReturnToHub} />
+        </Suspense>
+      )}
+
+      {/* Blocs Cosmos 10x10 Block Puzzle */}
+      {activeGame === 'blocks' && (
+        <Suspense fallback={<GameLoadingFallback label="Blocs Cosmos" accent="#A78BFA" />}>
+          <BlocksGameView onExitToHub={handleReturnToHub} />
+        </Suspense>
+      )}
+
+      {/* 2048 Cosmos 4x4 Cosmic Tile Merge */}
+      {activeGame === 'cosmos2048' && (
+        <Suspense fallback={<GameLoadingFallback label="2048 Cosmos" accent="#38BDF8" />}>
+          <Cosmos2048View onExitToHub={handleReturnToHub} />
+        </Suspense>
+      )}
+
+      {/* Snake Nebula Neon Arcade Serpent */}
+      {activeGame === 'snake' && (
+        <Suspense fallback={<GameLoadingFallback label="Snake Nebula" accent="#34D399" />}>
+          <SnakeGameView onExitToHub={handleReturnToHub} />
+        </Suspense>
+      )}
+
+      {/* Casse-Briques Cosmos */}
+      {activeGame === 'brick' && (
+        <Suspense fallback={<GameLoadingFallback label="Casse-Briques Cosmos" accent="#FB7185" />}>
+          <BrickGameView onExitToHub={handleReturnToHub} />
+        </Suspense>
+      )}
+
+      {/* Vol Stellaire */}
+      {activeGame === 'flappy' && (
+        <Suspense fallback={<GameLoadingFallback label="Vol Stellaire" accent="#FACC15" />}>
+          <FlappyGameView onExitToHub={handleReturnToHub} />
+        </Suspense>
+      )}
+
+      {/* Jump Cosmos */}
+      {activeGame === 'jump' && (
+        <Suspense fallback={<GameLoadingFallback label="Jump Cosmos" accent="#34D399" />}>
+          <JumpGameView onExitToHub={handleReturnToHub} />
         </Suspense>
       )}
 

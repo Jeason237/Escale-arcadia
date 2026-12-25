@@ -80,7 +80,7 @@ export function SurfGameView({ onExitToHub }: SurfGameViewProps) {
       const qualified = snapshot.distance >= 180 || snapshot.coins >= 4;
       const earned = !qualified
         ? 0
-        : Math.floor((snapshot.coins * 95 + snapshot.distance) / 2700);
+        : Math.floor(((snapshot.coins * 95 + snapshot.distance) * 1.5) / 2700);
       if (earned > 0) {
         addCosmos(earned);
       }

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Anchor,
   Bell,
@@ -13,6 +13,12 @@ import {
 } from 'lucide-react';
 import phareIconImg from '../assets/images/lighthouse_icon_fast.webp';
 import surfCoverImg from '../assets/images/surf_maree_vive_cover.webp';
+import blocsCoverImg from '../assets/images/blocs_cosmos_cover.webp';
+import cosmos2048CoverImg from '../assets/images/cosmos_2048_cover.webp';
+import snakeCoverImg from '../assets/images/snake_nebula_cover.webp';
+import brickCoverImg from '../assets/images/brick_cosmos_cover.webp';
+import flappyCoverImg from '../assets/images/flappy_stellaire_cover.webp';
+import jumpCoverImg from '../assets/images/jump_cosmos_cover.webp';
 import {
   getCosmosBalance,
   loadPromotedAds,
@@ -46,6 +52,12 @@ import {
   updateCloudProfileIdentity,
 } from '../lib/supabaseService';
 import type { SaveStats } from '../game/types';
+import { loadBlocksSave } from '../blocks/types';
+import { loadBrickSave } from '../brick/types';
+import { loadCosmos2048Save } from '../cosmos2048/types';
+import { loadFlappySave } from '../flappy/types';
+import { loadJumpSave } from '../jump/types';
+import { loadSnakeSave } from '../snake/types';
 import { loadSurfSave } from '../surf/types';
 import type { AccountSubTab } from './AccountView';
 import { AccueilView } from './AccueilView';
@@ -53,15 +65,31 @@ import { CosmicBackdrop } from './CosmicBackdrop';
 import { CosmosCoin } from './CosmosCoin';
 import { OfflineIndicator } from './OfflineIndicator';
 
-const AccountView = lazy(() => import('./AccountView').then((m) => ({ default: m.AccountView })));
-const ChatView = lazy(() => import('./ChatView').then((m) => ({ default: m.ChatView })));
-const CreateAdModal = lazy(() => import('./CreateAdModal').then((m) => ({ default: m.CreateAdModal })));
-const GamePollSection = lazy(() => import('./GamePollSection').then((m) => ({ default: m.GamePollSection })));
-const NotificationsModal = lazy(() =>
-  import('./NotificationsModal').then((m) => ({ default: m.NotificationsModal })),
+const loadAccountView = () => import('./AccountView');
+const loadChatView = () => import('./ChatView');
+const loadGamePollSection = () => import('./GamePollSection');
+const loadNotificationsModal = () => import('./NotificationsModal');
+
+const AccountView = lazy(() => loadAccountView().then((m) => ({ default: m.AccountView })));
+const ChatView = lazy(() => loadChatView().then((m) => ({ default: m.ChatView })));
+const GamePollSection = lazy(() =>
+  loadGamePollSection().then((m) => ({ default: m.GamePollSection })),
 );
+const NotificationsModal = lazy(() =>
+  loadNotificationsModal().then((m) => ({ default: m.NotificationsModal })),
+);
+const CreateAdModal = lazy(() => import('./CreateAdModal').then((m) => ({ default: m.CreateAdModal })));
 
 export type HubTab = 'accueil' | 'jeu' | 'chat' | 'compte';
+export type GameId =
+  | 'phare'
+  | 'surf'
+  | 'blocks'
+  | 'cosmos2048'
+  | 'snake'
+  | 'brick'
+  | 'flappy'
+  | 'jump';
 
 interface PlatformHubProps {
   activeTab: HubTab;
@@ -69,17 +97,41 @@ interface PlatformHubProps {
   stats: SaveStats;
   onPlayPhare: () => void;
   onPlaySurf: () => void;
+  onPlayBlocks: () => void;
+  onPlayCosmos2048: () => void;
+  onPlaySnake: () => void;
+  onPlayBrick: () => void;
+  onPlayFlappy: () => void;
+  onPlayJump: () => void;
+  onPrefetchGame?: (game: GameId) => void;
 }
 
 function formatNum(value: number): string {
   return value.toLocaleString('fr-FR');
 }
 
-export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlaySurf }: PlatformHubProps) {
+export function PlatformHub({
+  activeTab,
+  onTabChange,
+  stats,
+  onPlayPhare,
+  onPlaySurf,
+  onPlayBlocks,
+  onPlayCosmos2048,
+  onPlaySnake,
+  onPlayBrick,
+  onPlayFlappy,
+  onPlayJump,
+  onPrefetchGame,
+}: PlatformHubProps) {
   const { configured, user, profile, isAdmin, refreshProfile } = useAuth();
   const [phareImgFailed, setPhareImgFailed] = useState(false);
   const [surfImgFailed, setSurfImgFailed] = useState(false);
-  const [inspectTarget, setInspectTarget] = useState<'phare' | 'surf' | null>(null);
+  const [blocksImgFailed, setBlocksImgFailed] = useState(false);
+  const [cosmos2048ImgFailed, setCosmos2048ImgFailed] = useState(false);
+  const [snakeImgFailed, setSnakeImgFailed] = useState(false);
+  const [extraImgFailed, setExtraImgFailed] = useState<Partial<Record<GameId, boolean>>>({});
+  const [inspectTarget, setInspectTarget] = useState<GameId | null>(null);
   const [createAdOpen, setCreateAdOpen] = useState(false);
   const [localCosmosBalance, setCosmosBalance] = useState<number>(() => getCosmosBalance());
   const [ads, setAds] = useState<PromotedAd[]>(() => loadPromotedAds());
@@ -94,6 +146,7 @@ export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlay
 
   const [localPlayerName, setPlayerName] = useState<string>(stats.playerName || 'Joueur');
   const [chatMounted, setChatMounted] = useState<boolean>(activeTab === 'chat');
+  const [accountMounted, setAccountMounted] = useState<boolean>(activeTab === 'compte');
 
   const userCode = profile?.user_code ?? localUserCode;
   const cosmosBalance = profile ? profile.cosmos_balance : localCosmosBalance;
@@ -122,7 +175,10 @@ export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlay
     }
   };
 
+  const lastCloudSyncRef = useRef<number>(0);
+
   useEffect(() => {
+    lastCloudSyncRef.current = Date.now();
     if (!configured || !user) {
       const localResult = processExpiredAdRefundsLocal();
       setAds(localResult.ads);
@@ -150,8 +206,29 @@ export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlay
   useEffect(() => {
     if (activeTab === 'chat') {
       setChatMounted(true);
+    } else if (activeTab === 'compte') {
+      setAccountMounted(true);
     }
   }, [activeTab]);
+
+  // Idle-prefetch Chat, Account, and Poll chunks so tab switches stay instantaneous
+  useEffect(() => {
+    const warmHubViews = () => {
+      void loadChatView();
+      void loadAccountView();
+      void loadGamePollSection();
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(warmHubViews, { timeout: 900 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const t = window.setTimeout(warmHubViews, 350);
+    return () => window.clearTimeout(t);
+  }, []);
 
   useEffect(() => {
     const syncNotifications = () => {
@@ -176,11 +253,46 @@ export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlay
       ? `Record ${formatNum(stats.highScore)} · Nuit ${stats.bestNight}`
       : 'Survie infinie en mer';
 
-  const surfSave = loadSurfSave();
-  const surfStat =
-    surfSave.bestDistance > 0
-      ? `Record ${formatNum(surfSave.bestDistance)} m`
-      : 'Surf & requin en 2D';
+  const gameStats = useMemo(() => {
+    const surfSave = loadSurfSave();
+    const blocksSave = loadBlocksSave();
+    const cosmos2048Save = loadCosmos2048Save();
+    const snakeSave = loadSnakeSave();
+    const brickSave = loadBrickSave();
+    const flappySave = loadFlappySave();
+    const jumpSave = loadJumpSave();
+    return {
+      surfStat:
+        surfSave.bestDistance > 0
+          ? `Record ${formatNum(surfSave.bestDistance)} m`
+          : 'Surf & requin en 2D',
+      blocksStat:
+        blocksSave.highScore > 0
+          ? `Record ${formatNum(blocksSave.highScore)} · ${formatNum(blocksSave.totalLines)} lig.`
+          : 'Block puzzle 10×10 néon',
+      cosmos2048Stat:
+        cosmos2048Save.highScore > 0
+          ? `Record ${formatNum(cosmos2048Save.highScore)} · Max ${formatNum(cosmos2048Save.bestTile)}`
+          : 'Fusion stellaire 4×4',
+      snakeStat:
+        snakeSave.highScore > 0
+          ? `Record ${formatNum(snakeSave.highScore)} · Long. ${formatNum(snakeSave.bestLength)}`
+          : 'Serpent lumineux spatial',
+      brickStat:
+        brickSave.highScore > 0
+          ? `Record ${formatNum(brickSave.highScore)} · Vague ${brickSave.bestWave}`
+          : 'Casse-briques néon',
+      flappyStat:
+        flappySave.bestGates > 0
+          ? `Record ${formatNum(flappySave.bestGates)} portails`
+          : 'Vol & réflexes',
+      jumpStat:
+        jumpSave.highScore > 0
+          ? `Record ${formatNum(jumpSave.highScore)} · ${formatNum(jumpSave.bestAltitude)} m`
+          : 'Sauts verticaux',
+    };
+  }, [activeTab]);
+  const { surfStat, blocksStat, cosmos2048Stat, snakeStat, brickStat, flappyStat, jumpStat } = gameStats;
 
   const handleSavePlayerName = (name: string) => {
     const cleaned = name.trim().slice(0, 18) || 'Joueur';
@@ -198,6 +310,9 @@ export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlay
     }
     onTabChange(nextTab);
     if (nextTab === 'compte' || nextTab === 'accueil') {
+      const now = Date.now();
+      if (now - lastCloudSyncRef.current < 15000) return;
+      lastCloudSyncRef.current = now;
       if (configured && user) {
         void (async () => {
           const { refunds, cosmosBalance: updatedBalance } = await processMyExpiredAdRefunds();
@@ -232,7 +347,8 @@ export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlay
         <img
           src={phareIconImg}
           alt="Le Phare"
-          decoding="async"
+          loading="eager"
+          decoding="sync"
           fetchPriority="high"
           onError={() => setPhareImgFailed(true)}
           className="h-full w-full object-cover"
@@ -256,7 +372,8 @@ export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlay
         <img
           src={surfCoverImg}
           alt="Marée Vive"
-          decoding="async"
+          loading="eager"
+          decoding="sync"
           fetchPriority="high"
           onError={() => setSurfImgFailed(true)}
           className="h-full w-full object-cover"
@@ -272,6 +389,171 @@ export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlay
       />
     </div>
   );
+
+  const renderBlocksArtwork = (className: string) => (
+    <div className={`relative overflow-hidden bg-gradient-to-br from-[#312E81] via-[#171238] to-[#050816] ${className}`}>
+      {!blocksImgFailed ? (
+        <img
+          src={blocsCoverImg}
+          alt="Blocs Cosmos"
+          loading="eager"
+          decoding="sync"
+          fetchPriority="high"
+          onError={() => setBlocksImgFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-[#C4B5FD]">
+          <span className="font-editorial text-lg font-bold text-[#F4F1EA]">Blocs Cosmos</span>
+        </div>
+      )}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#050816]/88 via-[#050816]/20 to-transparent"
+      />
+    </div>
+  );
+
+  const renderCosmos2048Artwork = (className: string) => (
+    <div className={`relative overflow-hidden bg-gradient-to-br from-[#0C4A6E] via-[#0B1633] to-[#060914] ${className}`}>
+      {!cosmos2048ImgFailed ? (
+        <img
+          src={cosmos2048CoverImg}
+          alt="2048 Cosmos"
+          loading="eager"
+          decoding="sync"
+          fetchPriority="high"
+          onError={() => setCosmos2048ImgFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-[#7DD3FC]">
+          <span className="font-editorial text-lg font-bold text-[#F4F1EA]">2048 Cosmos</span>
+        </div>
+      )}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#060914]/88 via-[#060914]/20 to-transparent"
+      />
+    </div>
+  );
+
+  const renderSnakeArtwork = (className: string) => (
+    <div className={`relative overflow-hidden bg-gradient-to-br from-[#064E3B] via-[#0B1D2E] to-[#050C14] ${className}`}>
+      {!snakeImgFailed ? (
+        <img
+          src={snakeCoverImg}
+          alt="Snake Nebula"
+          loading="eager"
+          decoding="sync"
+          fetchPriority="high"
+          onError={() => setSnakeImgFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-[#6EE7B7]">
+          <span className="font-editorial text-lg font-bold text-[#F4F1EA]">Snake Nebula</span>
+        </div>
+      )}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#050C14]/88 via-[#050C14]/20 to-transparent"
+      />
+    </div>
+  );
+
+  const renderCoverArtwork = (
+    id: GameId,
+    src: string,
+    title: string,
+    gradient: string,
+    fallbackTextClass: string,
+    className: string,
+  ) => (
+    <div className={`relative overflow-hidden bg-gradient-to-br ${gradient} ${className}`}>
+      {!extraImgFailed[id] ? (
+        <img
+          src={src}
+          alt={title}
+          loading="eager"
+          decoding="async"
+          onError={() => setExtraImgFailed((prev) => ({ ...prev, [id]: true }))}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <div className={`flex h-full w-full flex-col items-center justify-center gap-2 ${fallbackTextClass}`}>
+          <span className="font-editorial text-lg font-bold text-[#F4F1EA]">{title}</span>
+        </div>
+      )}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#050C14]/88 via-[#050C14]/20 to-transparent"
+      />
+    </div>
+  );
+
+  const extraGamesMeta: Array<{
+    id: 'brick' | 'flappy' | 'jump';
+    title: string;
+    genre: string;
+    stat: string;
+    desc: string;
+    cover: string;
+    gradient: string;
+    textClass: string;
+    borderHover: string;
+    statText: string;
+    btnClass: string;
+    ringClass: string;
+    onPlay: () => void;
+  }> = [
+    {
+      id: 'brick',
+      title: 'Casse-Briques',
+      genre: 'Arcade classique',
+      stat: brickStat,
+      desc: 'Renvoie la balle avec la raquette néon, brise toutes les vagues de briques et récupère les bonus multi-balles, raquette large et laser.',
+      cover: brickCoverImg,
+      gradient: 'from-[#881337] via-[#1E1B4B] to-[#060914]',
+      textClass: 'text-[#FDA4AF]',
+      borderHover: 'hover:border-[#FB7185]/75',
+      statText: 'text-[#FECDD3]',
+      btnClass: 'bg-[#FB7185] text-[#1A050B] hover:bg-[#FDA4AF]',
+      ringClass: 'focus-visible:ring-[#FB7185]',
+      onPlay: onPlayBrick,
+    },
+    {
+      id: 'flappy',
+      title: 'Vol Stellaire',
+      genre: 'Réflexes arcade',
+      stat: flappyStat,
+      desc: 'Un tap pour battre des ailes : traverse les portails cosmiques, attrape les étoiles dorées et enchaîne les records.',
+      cover: flappyCoverImg,
+      gradient: 'from-[#78350F] via-[#1E1B4B] to-[#060914]',
+      textClass: 'text-[#FDE047]',
+      borderHover: 'hover:border-[#FACC15]/75',
+      statText: 'text-[#FEF08A]',
+      btnClass: 'bg-[#FACC15] text-[#1F1502] hover:bg-[#FDE047]',
+      ringClass: 'focus-visible:ring-[#FACC15]',
+      onPlay: onPlayFlappy,
+    },
+    {
+      id: 'jump',
+      title: 'Jump Cosmos',
+      genre: 'Plateforme verticale',
+      stat: jumpStat,
+      desc: 'Rebondis de plateforme en plateforme, profite des ressorts dorés et évite les plateformes fragiles pour grimper toujours plus haut.',
+      cover: jumpCoverImg,
+      gradient: 'from-[#065F46] via-[#0F172A] to-[#060914]',
+      textClass: 'text-[#6EE7B7]',
+      borderHover: 'hover:border-[#34D399]/75',
+      statText: 'text-[#A7F3D0]',
+      btnClass: 'bg-[#34D399] text-[#022C22] hover:bg-[#6EE7B7]',
+      ringClass: 'focus-visible:ring-[#34D399]',
+      onPlay: onPlayJump,
+    },
+  ];
+  const inspectedExtra = extraGamesMeta.find((g) => g.id === inspectTarget) ?? null;
 
   return (
     <div className="fixed inset-0 z-30 flex flex-col bg-[#040714] text-[#F4F1EA] overflow-hidden">
@@ -302,6 +584,8 @@ export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlay
 
             <button
               type="button"
+              onPointerEnter={() => void loadNotificationsModal()}
+              onTouchStart={() => void loadNotificationsModal()}
               onClick={() => {
                 setNotifications(loadNotifications());
                 setNotificationsOpen(true);
@@ -342,7 +626,13 @@ export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlay
                 : 'hidden'
             }
           >
-            <Suspense fallback={null}>
+            <Suspense
+              fallback={
+                <div className="flex flex-1 items-center justify-center py-16">
+                  <div className="h-7 w-7 rounded-full border-2 border-white/15 border-t-[#F2B84B] animate-spin" />
+                </div>
+              }
+            >
               <ChatView
                 playerName={playerName}
                 userCode={userCode}
@@ -400,6 +690,8 @@ export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlay
                         <button
                           type="button"
                           onClick={onPlayPhare}
+                          onPointerEnter={() => onPrefetchGame?.('phare')}
+                          onTouchStart={() => onPrefetchGame?.('phare')}
                           className="flex-1 inline-flex items-center justify-center gap-1 min-h-[34px] px-2.5 py-1 rounded-lg bg-[#F2B84B] text-[#0A1826] text-xs font-semibold hover:bg-[#F7C766] transition-colors whitespace-nowrap"
                         >
                           <Play className="w-3 h-3 fill-current shrink-0" aria-hidden="true" />
@@ -433,6 +725,8 @@ export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlay
                         <button
                           type="button"
                           onClick={onPlaySurf}
+                          onPointerEnter={() => onPrefetchGame?.('surf')}
+                          onTouchStart={() => onPrefetchGame?.('surf')}
                           className="flex-1 inline-flex items-center justify-center gap-1 min-h-[34px] sm:min-h-[36px] px-2.5 py-1 rounded-lg bg-[#FB923C] text-[#0A0B12] text-xs font-semibold hover:bg-[#FDBA74] active:scale-[0.98] transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FB923C]"
                         >
                           <Play className="w-3 h-3 fill-current shrink-0" aria-hidden="true" />
@@ -449,6 +743,157 @@ export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlay
                       </div>
                     </div>
                   </article>
+
+                  {/* Third game: Blocs Cosmos */}
+                  <article className="group relative aspect-square overflow-hidden rounded-2xl border border-white/12 hover:border-[#A78BFA]/75 bg-[#090C1C] transition-colors duration-200">
+                    {renderBlocksArtwork('absolute inset-0 h-full w-full')}
+
+                    <div className="absolute inset-x-0 bottom-0 z-10 p-3">
+                      <h2 className="font-editorial text-base sm:text-lg font-bold leading-tight text-[#FAF8F4] truncate">
+                        Blocs Cosmos
+                      </h2>
+                      <div className="mt-0.5 text-[10px] sm:text-[11px] font-mono-tabular text-[#DDD6FE] truncate">
+                        {blocksStat}
+                      </div>
+
+                      <div className="mt-2 flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={onPlayBlocks}
+                          onPointerEnter={() => onPrefetchGame?.('blocks')}
+                          onTouchStart={() => onPrefetchGame?.('blocks')}
+                          className="flex-1 inline-flex items-center justify-center gap-1 min-h-[34px] sm:min-h-[36px] px-2.5 py-1 rounded-lg bg-[#A78BFA] text-[#090C18] text-xs font-semibold hover:bg-[#C4B5FD] active:scale-[0.98] transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A78BFA]"
+                        >
+                          <Play className="w-3 h-3 fill-current shrink-0" aria-hidden="true" />
+                          <span>Jouer</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setInspectTarget('blocks')}
+                          className="inline-flex items-center justify-center min-h-[34px] sm:min-h-[36px] min-w-[34px] rounded-lg bg-white/12 text-[#F4F1EA] hover:bg-white/20 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A78BFA]"
+                          aria-label="Voir Blocs Cosmos"
+                        >
+                          <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+
+                  {/* Fourth game: 2048 Cosmos */}
+                  <article className="group relative aspect-square overflow-hidden rounded-2xl border border-white/12 hover:border-[#38BDF8]/75 bg-[#060914] transition-colors duration-200">
+                    {renderCosmos2048Artwork('absolute inset-0 h-full w-full')}
+
+                    <div className="absolute inset-x-0 bottom-0 z-10 p-3">
+                      <h2 className="font-editorial text-base sm:text-lg font-bold leading-tight text-[#FAF8F4] truncate">
+                        2048 Cosmos
+                      </h2>
+                      <div className="mt-0.5 text-[10px] sm:text-[11px] font-mono-tabular text-[#BAE6FD] truncate">
+                        {cosmos2048Stat}
+                      </div>
+
+                      <div className="mt-2 flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={onPlayCosmos2048}
+                          onPointerEnter={() => onPrefetchGame?.('cosmos2048')}
+                          onTouchStart={() => onPrefetchGame?.('cosmos2048')}
+                          className="flex-1 inline-flex items-center justify-center gap-1 min-h-[34px] sm:min-h-[36px] px-2.5 py-1 rounded-lg bg-[#38BDF8] text-[#041322] text-xs font-semibold hover:bg-[#7DD3FC] active:scale-[0.98] transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+                        >
+                          <Play className="w-3 h-3 fill-current shrink-0" aria-hidden="true" />
+                          <span>Jouer</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setInspectTarget('cosmos2048')}
+                          className="inline-flex items-center justify-center min-h-[34px] sm:min-h-[36px] min-w-[34px] rounded-lg bg-white/12 text-[#F4F1EA] hover:bg-white/20 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+                          aria-label="Voir 2048 Cosmos"
+                        >
+                          <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+
+                  {/* Fifth game: Snake Nebula */}
+                  <article className="group relative aspect-square overflow-hidden rounded-2xl border border-white/12 hover:border-[#34D399]/75 bg-[#050C14] transition-colors duration-200">
+                    {renderSnakeArtwork('absolute inset-0 h-full w-full')}
+
+                    <div className="absolute inset-x-0 bottom-0 z-10 p-3">
+                      <h2 className="font-editorial text-base sm:text-lg font-bold leading-tight text-[#FAF8F4] truncate">
+                        Snake Nebula
+                      </h2>
+                      <div className="mt-0.5 text-[10px] sm:text-[11px] font-mono-tabular text-[#A7F3D0] truncate">
+                        {snakeStat}
+                      </div>
+
+                      <div className="mt-2 flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={onPlaySnake}
+                          onPointerEnter={() => onPrefetchGame?.('snake')}
+                          onTouchStart={() => onPrefetchGame?.('snake')}
+                          className="flex-1 inline-flex items-center justify-center gap-1 min-h-[34px] sm:min-h-[36px] px-2.5 py-1 rounded-lg bg-[#34D399] text-[#051A13] text-xs font-semibold hover:bg-[#6EE7B7] active:scale-[0.98] transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#34D399]"
+                        >
+                          <Play className="w-3 h-3 fill-current shrink-0" aria-hidden="true" />
+                          <span>Jouer</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setInspectTarget('snake')}
+                          className="inline-flex items-center justify-center min-h-[34px] sm:min-h-[36px] min-w-[34px] rounded-lg bg-white/12 text-[#F4F1EA] hover:bg-white/20 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#34D399]"
+                          aria-label="Voir Snake Nebula"
+                        >
+                          <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+
+                  {extraGamesMeta.map((game) => (
+                    <article
+                      key={game.id}
+                      className={`group relative aspect-square overflow-hidden rounded-2xl border border-white/12 ${game.borderHover} bg-[#060914] transition-colors duration-200`}
+                    >
+                      {renderCoverArtwork(
+                        game.id,
+                        game.cover,
+                        game.title,
+                        game.gradient,
+                        game.textClass,
+                        'absolute inset-0 h-full w-full',
+                      )}
+
+                      <div className="absolute inset-x-0 bottom-0 z-10 p-3">
+                        <h2 className="font-editorial text-base sm:text-lg font-bold leading-tight text-[#FAF8F4] truncate">
+                          {game.title}
+                        </h2>
+                        <div className={`mt-0.5 text-[10px] sm:text-[11px] font-mono-tabular ${game.statText} truncate`}>
+                          {game.stat}
+                        </div>
+
+                        <div className="mt-2 flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={game.onPlay}
+                            onPointerEnter={() => onPrefetchGame?.(game.id)}
+                            onTouchStart={() => onPrefetchGame?.(game.id)}
+                            className={`flex-1 inline-flex items-center justify-center gap-1 min-h-[34px] sm:min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold active:scale-[0.98] transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 ${game.btnClass} ${game.ringClass}`}
+                          >
+                            <Play className="w-3 h-3 fill-current shrink-0" aria-hidden="true" />
+                            <span>Jouer</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setInspectTarget(game.id)}
+                            className={`inline-flex items-center justify-center min-h-[34px] sm:min-h-[36px] min-w-[34px] rounded-lg bg-white/12 text-[#F4F1EA] hover:bg-white/20 transition-colors focus-visible:outline-none focus-visible:ring-2 ${game.ringClass}`}
+                            aria-label={`Voir ${game.title}`}
+                          >
+                            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  ))}
                 </div>
 
                 {/* Community Poll Section */}
@@ -458,24 +903,38 @@ export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlay
               </div>
             )}
 
-            {/* TAB 4: COMPTE (Profil, Classement, Publicités, Réglages) */}
-            {activeTab === 'compte' && (
-              <Suspense fallback={null}>
-                <AccountView
-                  stats={stats}
-                  playerName={playerName}
-                  onSavePlayerName={handleSavePlayerName}
-                  cosmosBalance={cosmosBalance}
-                  ads={ads}
-                  onAdsUpdated={setAds}
-                  onOpenCreateAd={() => setCreateAdOpen(true)}
-                  onPlayPhare={onPlayPhare}
-                  onPlaySurf={onPlaySurf}
-                  activeSubTab={accountSubTab}
-                  onSubTabChange={setAccountSubTab}
-                  userCode={userCode}
-                />
-              </Suspense>
+            {/* TAB 4: COMPTE (kept mounted after first visit so switching tabs is instantaneous) */}
+            {accountMounted && (
+              <div className={activeTab === 'compte' ? '' : 'hidden'}>
+                <Suspense
+                  fallback={
+                    <div className="flex items-center justify-center py-16">
+                      <div className="h-7 w-7 rounded-full border-2 border-white/15 border-t-[#F2B84B] animate-spin" />
+                    </div>
+                  }
+                >
+                  <AccountView
+                    stats={stats}
+                    playerName={playerName}
+                    onSavePlayerName={handleSavePlayerName}
+                    cosmosBalance={cosmosBalance}
+                    ads={ads}
+                    onAdsUpdated={setAds}
+                    onOpenCreateAd={() => setCreateAdOpen(true)}
+                    onPlayPhare={onPlayPhare}
+                    onPlaySurf={onPlaySurf}
+                    onPlayBlocks={onPlayBlocks}
+                    onPlayCosmos2048={onPlayCosmos2048}
+                    onPlaySnake={onPlaySnake}
+                    onPlayBrick={onPlayBrick}
+                    onPlayFlappy={onPlayFlappy}
+                    onPlayJump={onPlayJump}
+                    activeSubTab={accountSubTab}
+                    onSubTabChange={setAccountSubTab}
+                    userCode={userCode}
+                  />
+                </Suspense>
+              </div>
             )}
           </div>
         )}
@@ -493,6 +952,16 @@ export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlay
               <button
                 key={id}
                 type="button"
+                onPointerEnter={() => {
+                  if (id === 'chat') void loadChatView();
+                  else if (id === 'compte') void loadAccountView();
+                  else if (id === 'jeu') void loadGamePollSection();
+                }}
+                onTouchStart={() => {
+                  if (id === 'chat') void loadChatView();
+                  else if (id === 'compte') void loadAccountView();
+                  else if (id === 'jeu') void loadGamePollSection();
+                }}
                 onClick={() => handleTabChange(id)}
                 aria-current={isActive ? 'page' : undefined}
                 className={`relative flex flex-col items-center justify-center min-h-[48px] rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F2B84B] ${
@@ -529,9 +998,24 @@ export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlay
             onClick={(e) => e.stopPropagation()}
           >
             <div className="relative aspect-[16/9] w-full">
-              {inspectTarget === 'phare'
-                ? renderPhareArtwork('h-full w-full')
-                : renderSurfArtwork('h-full w-full')}
+              {inspectedExtra
+                ? renderCoverArtwork(
+                    inspectedExtra.id,
+                    inspectedExtra.cover,
+                    inspectedExtra.title,
+                    inspectedExtra.gradient,
+                    inspectedExtra.textClass,
+                    'h-full w-full',
+                  )
+                : inspectTarget === 'phare'
+                  ? renderPhareArtwork('h-full w-full')
+                  : inspectTarget === 'surf'
+                    ? renderSurfArtwork('h-full w-full')
+                    : inspectTarget === 'blocks'
+                      ? renderBlocksArtwork('h-full w-full')
+                      : inspectTarget === 'cosmos2048'
+                        ? renderCosmos2048Artwork('h-full w-full')
+                        : renderSnakeArtwork('h-full w-full')}
               <button
                 type="button"
                 onClick={() => setInspectTarget(null)}
@@ -544,20 +1028,62 @@ export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlay
 
             <div className="p-5 sm:p-6">
               <div className="text-xs text-[#9BB0BE] font-mono-tabular">
-                <span>{inspectTarget === 'phare' ? 'Survie maritime' : 'Surf & action 2D'}</span>
+                <span>
+                  {inspectedExtra
+                    ? inspectedExtra.genre
+                    : inspectTarget === 'phare'
+                      ? 'Survie maritime'
+                      : inspectTarget === 'surf'
+                        ? 'Surf & action 2D'
+                        : inspectTarget === 'blocks'
+                          ? 'Block puzzle néon'
+                          : inspectTarget === 'cosmos2048'
+                            ? 'Puzzle de fusion 4×4'
+                            : 'Serpent néon arcade'}
+                </span>
                 <span aria-hidden="true" className="mx-1.5">·</span>
-                <span>{inspectTarget === 'phare' ? phareStat : surfStat}</span>
+                <span>
+                  {inspectedExtra
+                    ? inspectedExtra.stat
+                    : inspectTarget === 'phare'
+                      ? phareStat
+                      : inspectTarget === 'surf'
+                        ? surfStat
+                        : inspectTarget === 'blocks'
+                          ? blocksStat
+                          : inspectTarget === 'cosmos2048'
+                            ? cosmos2048Stat
+                            : snakeStat}
+                </span>
               </div>
               <h3
                 id="inspect-game-title"
                 className="mt-1.5 font-editorial text-2xl sm:text-3xl font-bold text-grad-sunset"
               >
-                {inspectTarget === 'phare' ? 'Le Phare' : 'Marée Vive'}
+                {inspectedExtra
+                  ? inspectedExtra.title
+                  : inspectTarget === 'phare'
+                    ? 'Le Phare'
+                    : inspectTarget === 'surf'
+                      ? 'Marée Vive'
+                      : inspectTarget === 'blocks'
+                        ? 'Blocs Cosmos'
+                        : inspectTarget === 'cosmos2048'
+                          ? '2048 Cosmos'
+                          : 'Snake Nebula'}
               </h3>
               <p className="mt-2.5 text-sm leading-relaxed text-[#CBD6DE]">
-                {inspectTarget === 'phare'
-                  ? 'Guidez les navires jusqu’au port, brûlez les ombres au laser rouge et accumulez des Cosmos à chaque partie pour diffuser vos campagnes.'
-                  : 'Surfez au cœur d’une côte volcanique baignée de coulées de lave devant un requin des abysses. Esquivez les récifs de basalte et attrapez les orbes automatiques de feu, bouclier et vague turbo.'}
+                {inspectedExtra
+                  ? inspectedExtra.desc
+                  : inspectTarget === 'phare'
+                    ? 'Guidez les navires jusqu’au port, brûlez les ombres au laser rouge et accumulez des Cosmos à chaque partie pour diffuser vos campagnes.'
+                    : inspectTarget === 'surf'
+                      ? 'Surfez au cœur d’une côte volcanique baignée de coulées de lave devant un requin des abysses. Esquivez les récifs de basalte et attrapez les orbes automatiques de feu, bouclier et vague turbo.'
+                      : inspectTarget === 'blocks'
+                        ? 'Placez les 3 formes néon sur une grille 10×10, faites exploser lignes et colonnes complètes et enchaînez les combos pour remporter des Cosmos et de l’XP en fin de partie.'
+                        : inspectTarget === 'cosmos2048'
+                          ? 'Glissez les tuiles pour fusionner les planètes de la Poussière jusqu’au Soleil (2048) et au-delà, avec annulation rapide et gains Cosmos & XP équilibrés.'
+                          : 'Dirigez un serpent d’énergie lumineux dans la nébuleuse, avalez étoiles et comètes dorées, évitez les astéroïdes de cristal et faites grimper votre record.'}
               </p>
 
               <button
@@ -565,13 +1091,25 @@ export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlay
                 onClick={() => {
                   const target = inspectTarget;
                   setInspectTarget(null);
-                  if (target === 'phare') onPlayPhare();
-                  else onPlaySurf();
+                  if (inspectedExtra) inspectedExtra.onPlay();
+                  else if (target === 'phare') onPlayPhare();
+                  else if (target === 'surf') onPlaySurf();
+                  else if (target === 'blocks') onPlayBlocks();
+                  else if (target === 'cosmos2048') onPlayCosmos2048();
+                  else onPlaySnake();
                 }}
                 className={`mt-5 w-full inline-flex items-center justify-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
-                  inspectTarget === 'phare'
-                    ? 'bg-[#F2B84B] text-[#0A1826] hover:bg-[#F7C766]'
-                    : 'bg-[#FB923C] text-[#0A0B12] hover:bg-[#FDBA74]'
+                  inspectedExtra
+                    ? inspectedExtra.btnClass
+                    : inspectTarget === 'phare'
+                      ? 'bg-[#F2B84B] text-[#0A1826] hover:bg-[#F7C766]'
+                      : inspectTarget === 'surf'
+                        ? 'bg-[#FB923C] text-[#0A0B12] hover:bg-[#FDBA74]'
+                        : inspectTarget === 'blocks'
+                          ? 'bg-[#A78BFA] text-[#090C18] hover:bg-[#C4B5FD]'
+                          : inspectTarget === 'cosmos2048'
+                            ? 'bg-[#38BDF8] text-[#041322] hover:bg-[#7DD3FC]'
+                            : 'bg-[#34D399] text-[#051A13] hover:bg-[#6EE7B7]'
                 }`}
               >
                 <Play className="w-4 h-4 fill-current" aria-hidden="true" />
@@ -584,7 +1122,13 @@ export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlay
 
       {/* Player Ad Creation Modal */}
       {createAdOpen && (
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#040914]/82 backdrop-blur-sm">
+              <div className="h-8 w-8 rounded-full border-2 border-white/15 border-t-[#F2B84B] animate-spin" />
+            </div>
+          }
+        >
           <CreateAdModal
             open={createAdOpen}
             onClose={() => setCreateAdOpen(false)}

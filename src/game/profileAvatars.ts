@@ -16,7 +16,13 @@ export type ProfileAvatarId =
   | 'shark'
   | 'astronaut'
   | 'kraken'
-  | 'phoenix';
+  | 'phoenix'
+  | 'luna'
+  | 'nova'
+  | 'sirene'
+  | 'sakura'
+  | 'athena'
+  | 'aurora';
 
 export interface ProfileAvatarItem {
   id: ProfileAvatarId;
@@ -29,11 +35,17 @@ export const PROFILE_AVATAR_EVENT = 'escale-avatar-updated';
 
 export const PROFILE_AVATARS: ProfileAvatarItem[] = [
   { id: 'ninja', label: 'Cyber Ninja', src: new URL('../assets/images/avatar_ninja.webp', import.meta.url).href },
+  { id: 'luna', label: 'Luna Astrale', src: new URL('../assets/images/avatar_luna.webp', import.meta.url).href },
   { id: 'lion', label: 'Roi Lion', src: new URL('../assets/images/avatar_lion.webp', import.meta.url).href },
+  { id: 'nova', label: 'Nova Cyber', src: new URL('../assets/images/avatar_nova.webp', import.meta.url).href },
   { id: 'wolf', label: 'Loup Samouraï', src: new URL('../assets/images/avatar_wolf.webp', import.meta.url).href },
+  { id: 'sirene', label: 'Sirène Solaire', src: new URL('../assets/images/avatar_sirene.webp', import.meta.url).href },
   { id: 'valkyrie', label: 'Pilote Valkyrie', src: new URL('../assets/images/avatar_valkyrie.webp', import.meta.url).href },
+  { id: 'sakura', label: 'Kunoichi Sakura', src: new URL('../assets/images/avatar_sakura.webp', import.meta.url).href },
   { id: 'panther', label: 'Panthère Néon', src: new URL('../assets/images/avatar_panther.webp', import.meta.url).href },
+  { id: 'athena', label: 'Athéna Stellaire', src: new URL('../assets/images/avatar_athena.webp', import.meta.url).href },
   { id: 'kitsune', label: 'Masque Kitsune', src: new URL('../assets/images/avatar_kitsune.webp', import.meta.url).href },
+  { id: 'aurora', label: 'Aurore Boréale', src: new URL('../assets/images/avatar_aurora.webp', import.meta.url).href },
   { id: 'mecha', label: 'Mecha Émeraude', src: new URL('../assets/images/avatar_mecha.webp', import.meta.url).href },
   { id: 'titan', label: 'Titan Cristal', src: new URL('../assets/images/avatar_titan.webp', import.meta.url).href },
   { id: 'dragon', label: 'Dragon Cristal', src: new URL('../assets/images/avatar_dragon.webp', import.meta.url).href },

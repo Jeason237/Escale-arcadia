@@ -81,14 +81,20 @@ import {
   loadLocalSupportWhatsApp,
   SUPPORT_WHATSAPP_EVENT,
 } from '../lib/supportStore';
-import { AdStatsPanel } from './AdStatsPanel';
 import { CosmosCoin } from './CosmosCoin';
 import { AuthCard } from './AuthCard';
-import { LegalDocModal, ReportModal, type LegalDocType } from './LegalAndSupportModals';
+import type { LegalDocType } from './LegalAndSupportModals';
 import { PWAInstallButton } from './PWAInstallButton';
-import { RankingView } from './RankingView';
 import { SponsoredCard } from './SponsoredInterstitialModal';
 
+const loadRankingView = () => import('./RankingView');
+const loadAdStatsPanel = () => import('./AdStatsPanel');
+const loadLegalAndSupport = () => import('./LegalAndSupportModals');
+
+const RankingView = lazy(() => loadRankingView().then((m) => ({ default: m.RankingView })));
+const AdStatsPanel = lazy(() => loadAdStatsPanel().then((m) => ({ default: m.AdStatsPanel })));
+const LegalDocModal = lazy(() => loadLegalAndSupport().then((m) => ({ default: m.LegalDocModal })));
+const ReportModal = lazy(() => loadLegalAndSupport().then((m) => ({ default: m.ReportModal })));
 const AdminDashboardView = lazy(() =>
   import('./AdminDashboardView').then((m) => ({ default: m.AdminDashboardView })),
 );
@@ -105,6 +111,12 @@ interface AccountViewProps {
   onOpenCreateAd: () => void;
   onPlayPhare: () => void;
   onPlaySurf: () => void;
+  onPlayBlocks: () => void;
+  onPlayCosmos2048: () => void;
+  onPlaySnake: () => void;
+  onPlayBrick: () => void;
+  onPlayFlappy: () => void;
+  onPlayJump: () => void;
   activeSubTab?: AccountSubTab;
   onSubTabChange?: (tab: AccountSubTab) => void;
   userCode?: string;
@@ -135,6 +147,12 @@ export function AccountView({
   onOpenCreateAd,
   onPlayPhare,
   onPlaySurf,
+  onPlayBlocks,
+  onPlayCosmos2048,
+  onPlaySnake,
+  onPlayBrick,
+  onPlayFlappy,
+  onPlayJump,
   activeSubTab,
   onSubTabChange,
   userCode: externalUserCode,
@@ -177,6 +195,7 @@ export function AccountView({
   const [reportOpen, setReportOpen] = useState(false);
 
   useEffect(() => {
+    void loadRankingView();
     const syncReferral = () => setReferral(loadReferralState());
     const syncWhatsApp = () => setSupportWhatsApp(loadLocalSupportWhatsApp());
     window.addEventListener(REFERRAL_EVENT, syncReferral);
@@ -187,8 +206,13 @@ export function AccountView({
     };
   }, []);
 
+  const whatsappFetchedRef = useRef(false);
+  const referralsFetchedForRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (!configured) return;
+    if (whatsappFetchedRef.current && subTab !== 'reglages') return;
+    whatsappFetchedRef.current = true;
     let cancelled = false;
     void fetchSupportWhatsApp().then((val) => {
       if (!cancelled && val !== null) {
@@ -202,9 +226,12 @@ export function AccountView({
 
   useEffect(() => {
     if (!user) {
+      referralsFetchedForRef.current = null;
       setCloudReferrals(null);
       return;
     }
+    if (referralsFetchedForRef.current === user.id && subTab !== 'parrainage') return;
+    referralsFetchedForRef.current = user.id;
     let cancelled = false;
     void fetchMyReferrals(user.id).then((rows) => {
       if (!cancelled) setCloudReferrals(rows);
@@ -386,6 +413,12 @@ export function AccountView({
         'escale_xp_v1',
         'escale_ad_level_grant_v1',
         'escale_surf_save_v1',
+        'escale_blocks_save_v1',
+        'escale_cosmos2048_save_v1',
+        'escale_snake_save_v1',
+        'escale_brick_save_v1',
+        'escale_flappy_save_v1',
+        'escale_jump_save_v1',
         NOTIFICATIONS_KEY,
         NOTIFICATIONS_ENABLED_KEY,
         PROFILE_AVATAR_KEY,
@@ -709,12 +742,26 @@ export function AccountView({
 
       {/* SUB-TAB 2: CLASSEMENT (Semaine / Mois / Général + Votre rang épinglé) */}
       {subTab === 'classement' && (
-        <RankingView
-          stats={stats}
-          playerName={playerName}
-          onPlayPhare={onPlayPhare}
-          onPlaySurf={onPlaySurf}
-        />
+        <Suspense
+          fallback={
+            <div className="flex items-center justify-center py-14">
+              <div className="h-7 w-7 rounded-full border-2 border-white/15 border-t-[#F2B84B] animate-spin" />
+            </div>
+          }
+        >
+          <RankingView
+            stats={stats}
+            playerName={playerName}
+            onPlayPhare={onPlayPhare}
+            onPlaySurf={onPlaySurf}
+            onPlayBlocks={onPlayBlocks}
+            onPlayCosmos2048={onPlayCosmos2048}
+            onPlaySnake={onPlaySnake}
+            onPlayBrick={onPlayBrick}
+            onPlayFlappy={onPlayFlappy}
+            onPlayJump={onPlayJump}
+          />
+        </Suspense>
       )}
 
       {/* SUB-TAB 2: PUBLICITÉS (Direct centered overlay stats without opening Nouvelle publicité + hidden scrollbar) */}
@@ -1235,7 +1282,13 @@ export function AccountView({
 
       {/* SUB-TAB 6: ESPACE ADMIN (Strictly gated by verified owner email / is_admin flag) */}
       {subTab === 'admin' && isAdmin && (
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            <div className="flex items-center justify-center py-14">
+              <div className="h-7 w-7 rounded-full border-2 border-white/15 border-t-[#F2B84B] animate-spin" />
+            </div>
+          }
+        >
           <AdminDashboardView
             ads={ads}
             onAdsUpdated={onAdsUpdated}
@@ -1259,12 +1312,20 @@ export function AccountView({
               className="my-auto w-full max-w-lg"
               onClick={(e) => e.stopPropagation()}
             >
-              <AdStatsPanel
-                ad={selectedStatsAd}
-                onClose={() => setSelectedStatsAdId(null)}
-                onPreview={(ad) => setPreviewAd(ad)}
-                onRequestDelete={handleRequestDeleteAd}
-              />
+              <Suspense
+                fallback={
+                  <div className="flex items-center justify-center py-12">
+                    <div className="h-7 w-7 rounded-full border-2 border-white/15 border-t-[#F2B84B] animate-spin" />
+                  </div>
+                }
+              >
+                <AdStatsPanel
+                  ad={selectedStatsAd}
+                  onClose={() => setSelectedStatsAdId(null)}
+                  onPreview={(ad) => setPreviewAd(ad)}
+                  onRequestDelete={handleRequestDeleteAd}
+                />
+              </Suspense>
             </div>
           </div>,
           document.body,
@@ -1433,13 +1494,21 @@ export function AccountView({
           </div>,
           document.body,
         )}
-      <LegalDocModal doc={legalDoc} onClose={() => setLegalDoc(null)} />
-      <ReportModal
-        open={reportOpen}
-        onClose={() => setReportOpen(false)}
-        playerName={playerName}
-        userCode={userCode}
-      />
+      {legalDoc && (
+        <Suspense fallback={null}>
+          <LegalDocModal doc={legalDoc} onClose={() => setLegalDoc(null)} />
+        </Suspense>
+      )}
+      {reportOpen && (
+        <Suspense fallback={null}>
+          <ReportModal
+            open={reportOpen}
+            onClose={() => setReportOpen(false)}
+            playerName={playerName}
+            userCode={userCode}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

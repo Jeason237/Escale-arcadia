@@ -296,7 +296,7 @@ GRANT EXECUTE ON FUNCTION public.attach_referral_code(TEXT) TO authenticated;
 CREATE TABLE IF NOT EXISTS public.game_scores (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
-  game TEXT NOT NULL CHECK (game IN ('phare', 'surf')),
+  game TEXT NOT NULL CHECK (game IN ('phare', 'surf', 'blocks', 'cosmos2048', 'snake', 'brick', 'flappy', 'jump')),
   score INTEGER NOT NULL DEFAULT 0 CHECK (score >= 0),
   distance INTEGER NOT NULL DEFAULT 0 CHECK (distance >= 0),
   night INTEGER NOT NULL DEFAULT 1 CHECK (night >= 1),
@@ -305,6 +305,10 @@ CREATE TABLE IF NOT EXISTS public.game_scores (
   week_key TEXT NOT NULL DEFAULT public.current_iso_week_key(),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Safe idempotent migration for existing databases adding all arcade games
+ALTER TABLE public.game_scores DROP CONSTRAINT IF EXISTS game_scores_game_check;
+ALTER TABLE public.game_scores ADD CONSTRAINT game_scores_game_check CHECK (game IN ('phare', 'surf', 'blocks', 'cosmos2048', 'snake', 'brick', 'flappy', 'jump'));
 
 CREATE INDEX IF NOT EXISTS idx_game_scores_week_game ON public.game_scores(week_key, game, score DESC, distance DESC);
 CREATE INDEX IF NOT EXISTS idx_game_scores_user ON public.game_scores(user_id, created_at DESC);
@@ -351,7 +355,7 @@ BEGIN
   IF v_uid IS NULL THEN
     RETURN jsonb_build_object('ok', false, 'error', 'Connexion requise.');
   END IF;
-  IF p_game NOT IN ('phare', 'surf') THEN
+  IF p_game NOT IN ('phare', 'surf', 'blocks', 'cosmos2048', 'snake', 'brick', 'flappy', 'jump') THEN
     RETURN jsonb_build_object('ok', false, 'error', 'Jeu invalide.');
   END IF;
 
@@ -803,7 +807,7 @@ BEGIN
   END LOOP;
 
   -- Per-game Top 3 (2,100 Cosmos split each)
-  FOREACH v_game IN ARRAY ARRAY['phare', 'surf']
+  FOREACH v_game IN ARRAY ARRAY['phare', 'surf', 'blocks', 'cosmos2048', 'snake', 'brick', 'flappy', 'jump']
   LOOP
     v_idx := 0;
     FOR v_row IN

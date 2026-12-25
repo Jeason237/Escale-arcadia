@@ -114,8 +114,8 @@ body,
 
 @keyframes escale-fade-up {
   from {
-    opacity: 0;
-    transform: translate3d(0, 18px, 0);
+    opacity: 0.92;
+    transform: translate3d(0, 8px, 0);
   }
   to {
     opacity: 1;
@@ -139,7 +139,7 @@ body,
 }
 
 .animate-fade-up {
-  animation: escale-fade-up 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: escale-fade-up 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-float-slow {
@@ -147,17 +147,67 @@ body,
 }
 
 .escale-reveal {
-  opacity: 0;
-  transform: translate3d(0, 22px, 0);
-  transition:
-    opacity 0.7s cubic-bezier(0.16, 1, 0.3, 1),
-    transform 0.7s cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: opacity, transform;
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
 }
 
 .escale-reveal.is-visible {
   opacity: 1;
   transform: translate3d(0, 0, 0);
+}
+
+@keyframes escale-tile-spawn {
+  0% {
+    opacity: 0;
+    transform: scale(0.28);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes escale-tile-merge {
+  0% {
+    transform: scale(0.88);
+  }
+  50% {
+    transform: scale(1.18);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes escale-delta-float {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.85);
+  }
+  25% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) scale(1);
+  }
+}
+
+.animate-tile-spawn {
+  animation: escale-tile-spawn 0.16s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-tile-merge {
+  animation: escale-tile-merge 0.19s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-delta-float {
+  animation: escale-delta-float 0.62s ease-out both;
 }
 
 @media (prefers-reduced-motion: reduce) {

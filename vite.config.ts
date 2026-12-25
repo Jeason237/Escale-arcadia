@@ -17,7 +17,7 @@ export default defineConfig(() => {
           id: '/',
           name: 'Escale Arcadia',
           short_name: 'Escale',
-          description: 'Plateforme multi-jeux 2D (Le Phare, Marée Vive) avec classements hebdomadaires, Cosmos et annonces joueurs.',
+          description: 'Plateforme multi-jeux 2D d’action, d’arcade et de réflexion avec classements hebdomadaires, Cosmos et annonces joueurs.',
           theme_color: '#040714',
           background_color: '#040714',
           display: 'standalone',
@@ -105,6 +105,27 @@ export default defineConfig(() => {
     ],
     optimizeDeps: {
       include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
+    },
+    build: {
+      target: 'es2020',
+      cssCodeSplit: true,
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/scheduler/')) {
+              return 'vendor-react';
+            }
+            if (id.includes('/lucide-react/')) {
+              return 'vendor-icons';
+            }
+            if (id.includes('/@supabase/')) {
+              return 'vendor-supabase';
+            }
+            return undefined;
+          },
+        },
+      },
     },
     resolve: {
       dedupe: ['react', 'react-dom'],

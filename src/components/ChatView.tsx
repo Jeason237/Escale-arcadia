@@ -53,7 +53,7 @@ function makeClientMsgId(): string {
 
 function loadCachedMessages(): GroupChatMessage[] {
   try {
-    const raw = window.sessionStorage.getItem(CHAT_CACHE_KEY);
+    const raw = window.localStorage.getItem(CHAT_CACHE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -75,7 +75,7 @@ function loadCachedMessages(): GroupChatMessage[] {
 
 function saveCachedMessages(messages: GroupChatMessage[]): void {
   try {
-    window.sessionStorage.setItem(CHAT_CACHE_KEY, JSON.stringify(messages.slice(-MAX_LOCAL_HISTORY)));
+    window.localStorage.setItem(CHAT_CACHE_KEY, JSON.stringify(messages.slice(-MAX_LOCAL_HISTORY)));
   } catch {
     // ignore storage errors
   }
@@ -481,7 +481,25 @@ export function ChatView({ playerName, userCode, avatarId, isActive = true, onOp
                   Envoyez un message ci-dessous pour discuter avec tous les joueurs d’Escale Arcadia.
                 </p>
               </div>
-            ) : null
+            ) : (
+              <div className="space-y-3 py-2" aria-label="Chargement des messages">
+                {[0, 1, 2, 3].map((idx) => (
+                  <div
+                    key={idx}
+                    className={`flex items-end gap-2 ${idx % 2 === 1 ? 'justify-end' : 'justify-start'}`}
+                  >
+                    {idx % 2 === 0 && (
+                      <div className="h-7 w-7 shrink-0 rounded-lg bg-white/[0.06] animate-pulse" />
+                    )}
+                    <div
+                      className={`h-14 rounded-2xl border border-white/8 bg-[#081224]/75 animate-pulse ${
+                        idx % 2 === 1 ? 'w-48 sm:w-64' : 'w-56 sm:w-72'
+                      }`}
+                    />
+                  </div>
+                ))}
+              </div>
+            )
           ) : (
             messages.map((msg) => {
               const isOwn = msg.authorCode === userCode;

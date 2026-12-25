@@ -82,10 +82,10 @@ const UPGRADE_POOL: Record<
 > = {
   lens: {
     title: 'Lentille',
-    statLabel: 'Portée · Largeur · Brûlure',
-    description: 'Faisceau progressivement plus large, long et chaud.',
+    statLabel: 'Portée · Largeur · Ralentit · Brûlure',
+    description: 'Faisceau plus large, qui ralentit davantage brumes et boss.',
     details:
-      'Élargit et allonge progressivement le faisceau doré tout en renforçant la vitesse de brûlure du Laser rouge sur les brumes, les mines, les tourbillons et les boss.',
+      'Élargit et allonge le faisceau doré, renforce son effet de ralentissement unique sur chaque brume et boss, et accélère la brûlure du Laser rouge.',
     accent: '#F2B84B',
   },
   tank: {
@@ -231,6 +231,7 @@ export class LighthouseGameEngine {
   private lostBoats = 0;
   private runShards = 0;
   private boss: BossEntity | null = null;
+  private bossSlowAlpha = 0;
   private lastLeaderboardId: string | null = null;
 
   private appliedUpgrades: Record<UpgradeId, number> = emptyUpgrades();
@@ -544,6 +545,32 @@ export class LighthouseGameEngine {
     return 1 + 0.28 * (lv / (lv + 4));
   }
 
+  /**
+   * Returns a movement/action speed multiplier (lower = stronger slow) when
+   * an enemy is held inside the lighthouse beam, scaling with Lentille level.
+   * Each threat reacts differently to the simple golden light.
+   */
+  private getBeamSlowMultiplier(target: 'brume' | BossKind, strength: number): number {
+    const lv = this.appliedUpgrades.lens;
+    const lvFactor = lv / (lv + 4);
+    const profiles: Record<'brume' | BossKind, { baseSlow: number; maxSlow: number }> = {
+      // Dark mists recoil strongly from steady golden light
+      brume: { baseSlow: 0.36, maxSlow: 0.68 },
+      // Massive sea serpent bogged down under sustained illumination
+      leviathan: { baseSlow: 0.24, maxSlow: 0.5 },
+      // Tentacles and ink rhythm noticeably slowed by the beam
+      kraken: { baseSlow: 0.2, maxSlow: 0.44 },
+      // Armored ghost galleon moderately slowed in its broadside maneuvers
+      pirate: { baseSlow: 0.16, maxSlow: 0.38 },
+      // Fast apex predator resists light the most, still meaningfully hindered
+      requin: { baseSlow: 0.12, maxSlow: 0.3 },
+    };
+    const { baseSlow, maxSlow } = profiles[target];
+    const focusRatio = clamp(0.45 + 0.55 * strength, 0, 1);
+    const slowAmount = (baseSlow + (maxSlow - baseSlow) * lvFactor) * focusRatio;
+    return clamp(1 - slowAmount, 0.28, 1);
+  }
+
   private getLaserRegenRate(): number {
     const lv = this.appliedUpgrades.tank;
     return 0.095 * (1 + 0.6 * (lv / (lv + 5)));
@@ -692,6 +719,7 @@ export class LighthouseGameEngine {
     this.lostBoats = 0;
     this.runShards = 0;
     this.boss = null;
+    this.bossSlowAlpha = 0;
     this.audio.stopBossTheme(true);
     this.lastLeaderboardId = null;
 
@@ -847,6 +875,7 @@ export class LighthouseGameEngine {
     this.focusing = false;
     this.upgradeChoices = [];
     this.boss = null;
+    this.bossSlowAlpha = 0;
     this.audio.setFocusIntensity(false, false);
     this.audio.stopBossTheme();
     this.audio.setSeaIntensity(0.12);
@@ -1961,8 +1990,8 @@ export class LighthouseGameEngine {
 
       if (m.stunTimer <= 0 && targetBoat) {
         const ang = Math.atan2(targetBoat.y - m.y, targetBoat.x - m.x);
-        const litSlow = clamp(0.5 + (this.night - 1) * 0.015, 0.5, 0.65);
-        const speed = (28 + Math.min(22, (this.night - 1) * 2.2)) * cfg.enemySpeed * (beamHit.inBeam ? litSlow : 1);
+        const litSlow = beamHit.inBeam ? this.getBeamSlowMultiplier('brume', beamHit.strength) : 1;
+        const speed = (28 + Math.min(22, (this.night - 1) * 2.2)) * cfg.enemySpeed * litSlow;
         m.vx += (Math.cos(ang) * speed - m.vx) * clamp(dt * 2.2, 0, 1);
         m.vy += (Math.sin(ang) * speed - m.vy) * clamp(dt * 2.2, 0, 1);
       } else {
@@ -2364,8 +2393,13 @@ export class LighthouseGameEngine {
     boss.hitFlash = Math.max(0, boss.hitFlash - dt * 3.6);
     if (boss.stunTimer > 0) boss.stunTimer = Math.max(0, boss.stunTimer - dt);
 
-    // Beam damage against boss: rewards tactical stun/vulnerable windows while feeling responsive
+    // Beam damage & differentiated golden-light slow against boss
     const beamHit = this.isInBeam(boss.x, boss.y, boss.radius + 10);
+    const bossSlowMult = beamHit.inBeam ? this.getBeamSlowMultiplier(boss.kind, beamHit.strength) : 1;
+    this.bossSlowAlpha = beamHit.inBeam
+      ? Math.min(1, this.bossSlowAlpha + dt * 4.5)
+      : Math.max(0, this.bossSlowAlpha - dt * 2.8);
+
     if (beamHit.inBeam && this.focusing) {
       const vulnMult =
         boss.stunTimer > 0 || boss.state === 'lunge' || boss.state === 'recover'
@@ -2373,7 +2407,10 @@ export class LighthouseGameEngine {
           : 0.85;
       const dmg = dt * 3.4 * lensBurn * vulnMult * beamHit.strength;
       this.damageBoss(dmg, false);
-      if (!this.boss) return;
+      if (!this.boss) {
+        this.bossSlowAlpha = 0;
+        return;
+      }
       if (Math.random() < dt * 22) {
         this.particles.push({
           x: boss.x + rand(-boss.radius, boss.radius),
@@ -2390,7 +2427,10 @@ export class LighthouseGameEngine {
       }
     } else if (beamHit.inBeam) {
       this.damageBoss(dt * 0.22 * beamHit.strength, false);
-      if (!this.boss) return;
+      if (!this.boss) {
+        this.bossSlowAlpha = 0;
+        return;
+      }
     }
 
     // Update drifting ink clouds (Kraken)
@@ -2423,16 +2463,16 @@ export class LighthouseGameEngine {
 
     if (boss.kind === 'kraken') {
       if (boss.stunTimer <= 0) {
-        boss.orbitAngle += boss.orbitDir * 0.28 * cycleSpeed * cfg.enemySpeed * dt;
+        boss.orbitAngle += boss.orbitDir * 0.28 * cycleSpeed * cfg.enemySpeed * bossSlowMult * dt;
         const tx = clamp(this.cx + Math.cos(boss.orbitAngle) * orbitR, 62, this.width - 62);
         const ty = clamp(this.cy + Math.sin(boss.orbitAngle) * orbitR, this.topSafePad + 56, this.height - this.bottomSafePad - 56);
         const dx = tx - boss.x;
         const dy = ty - boss.y;
-        boss.x += dx * clamp(dt * 2.2, 0, 1);
-        boss.y += dy * clamp(dt * 2.2, 0, 1);
+        boss.x += dx * clamp(dt * 2.2 * bossSlowMult, 0, 1);
+        boss.y += dy * clamp(dt * 2.2 * bossSlowMult, 0, 1);
         boss.angle = Math.atan2(this.cy - boss.y, this.cx - boss.x);
 
-        boss.actionTimer -= dt;
+        boss.actionTimer -= dt * (0.55 + 0.45 * bossSlowMult);
         if (boss.actionTimer <= 0) {
           boss.actionTimer = Math.max(4.0, 7.6 - (boss.cycle - 1) * 0.6);
           if (boss.inkClouds.length < 1 + Math.min(2, boss.cycle - 1)) {
@@ -2450,10 +2490,10 @@ export class LighthouseGameEngine {
         }
       }
 
-      // Tentacles reach toward nearest boat
+      // Tentacles reach toward nearest boat (slowed down while illuminated)
       const prey = pickNearestBoat(boss.x, boss.y);
       for (const tent of boss.tentacles) {
-        tent.phase += dt * (2.0 + (boss.cycle - 1) * 0.3);
+        tent.phase += dt * (2.0 + (boss.cycle - 1) * 0.3) * bossSlowMult;
         if (boss.stunTimer > 0) {
           tent.extend = Math.max(0, tent.extend - dt * 1.8);
           continue;
@@ -2462,13 +2502,13 @@ export class LighthouseGameEngine {
         const baseX = boss.x + Math.cos(restA) * 86;
         const baseY = boss.y + Math.sin(restA) * 86;
         if (prey && Math.hypot(prey.x - boss.x, prey.y - boss.y) < 145 && !tent.snapped) {
-          tent.targetX += (prey.x - tent.targetX) * clamp(dt * 2.0 * cycleSpeed, 0, 1);
-          tent.targetY += (prey.y - tent.targetY) * clamp(dt * 2.0 * cycleSpeed, 0, 1);
-          tent.extend = Math.min(1, tent.extend + dt * 0.52 * cycleSpeed);
+          tent.targetX += (prey.x - tent.targetX) * clamp(dt * 2.0 * cycleSpeed * bossSlowMult, 0, 1);
+          tent.targetY += (prey.y - tent.targetY) * clamp(dt * 2.0 * cycleSpeed * bossSlowMult, 0, 1);
+          tent.extend = Math.min(1, tent.extend + dt * 0.52 * cycleSpeed * bossSlowMult);
         } else {
           tent.snapped = false;
-          tent.targetX += (baseX - tent.targetX) * clamp(dt * 2.2, 0, 1);
-          tent.targetY += (baseY - tent.targetY) * clamp(dt * 2.2, 0, 1);
+          tent.targetX += (baseX - tent.targetX) * clamp(dt * 2.2 * bossSlowMult, 0, 1);
+          tent.targetY += (baseY - tent.targetY) * clamp(dt * 2.2 * bossSlowMult, 0, 1);
           tent.extend = Math.max(0.28, tent.extend - dt * 0.6);
         }
         // Damage boat if extended tentacle tip strikes it
@@ -2490,15 +2530,15 @@ export class LighthouseGameEngine {
         boss.state = 'recover';
         boss.actionTimer = Math.max(boss.actionTimer, 1.3);
       } else if (boss.state === 'orbit') {
-        boss.orbitAngle += boss.orbitDir * 0.44 * cycleSpeed * cfg.enemySpeed * dt;
+        boss.orbitAngle += boss.orbitDir * 0.44 * cycleSpeed * cfg.enemySpeed * bossSlowMult * dt;
         const tx = clamp(this.cx + Math.cos(boss.orbitAngle) * (orbitR * 1.02), 54, this.width - 54);
         const ty = clamp(this.cy + Math.sin(boss.orbitAngle) * (orbitR * 1.02), this.topSafePad + 54, this.height - this.bottomSafePad - 54);
         const moveAng = Math.atan2(ty - boss.y, tx - boss.x);
-        boss.angle = lerpAngle(boss.angle, moveAng, clamp(dt * 5.2, 0, 1));
-        boss.x += (tx - boss.x) * clamp(dt * 2.6, 0, 1);
-        boss.y += (ty - boss.y) * clamp(dt * 2.6, 0, 1);
+        boss.angle = lerpAngle(boss.angle, moveAng, clamp(dt * 5.2 * bossSlowMult, 0, 1));
+        boss.x += (tx - boss.x) * clamp(dt * 2.6 * bossSlowMult, 0, 1);
+        boss.y += (ty - boss.y) * clamp(dt * 2.6 * bossSlowMult, 0, 1);
 
-        boss.actionTimer -= dt;
+        boss.actionTimer -= dt * (0.65 + 0.35 * bossSlowMult);
         if (boss.actionTimer <= 0 && this.boats.length > 0) {
           const target = pickNearestBoat(boss.x, boss.y);
           if (target) {
@@ -2518,14 +2558,15 @@ export class LighthouseGameEngine {
           boss.targetY = tracked.y;
         }
         const aim = Math.atan2(boss.targetY - boss.y, boss.targetX - boss.x);
-        boss.angle = lerpAngle(boss.angle, aim, clamp(dt * 8, 0, 1));
-        boss.actionTimer -= dt;
+        boss.angle = lerpAngle(boss.angle, aim, clamp(dt * 8 * bossSlowMult, 0, 1));
+        boss.actionTimer -= dt * (0.72 + 0.28 * bossSlowMult);
         if (boss.actionTimer <= 0) {
           boss.state = 'lunge';
           boss.actionTimer = 0.85;
         }
       } else if (boss.state === 'lunge') {
-        const spd = (155 + (boss.cycle - 1) * 28) * cfg.enemySpeed;
+        // Golden light slightly reins in even the shark's dash
+        const spd = (155 + (boss.cycle - 1) * 28) * cfg.enemySpeed * bossSlowMult;
         boss.x = clamp(boss.x + Math.cos(boss.angle) * spd * dt, 40, this.width - 40);
         boss.y = clamp(boss.y + Math.sin(boss.angle) * spd * dt, this.topSafePad + 36, this.height - this.bottomSafePad - 36);
         boss.actionTimer -= dt;
@@ -2565,15 +2606,15 @@ export class LighthouseGameEngine {
     } else if (boss.kind === 'pirate') {
       // Le Navire Pirate : broadside orbits and launches drifting mines/cannonballs
       if (boss.stunTimer <= 0) {
-        boss.orbitAngle += boss.orbitDir * 0.34 * cycleSpeed * cfg.enemySpeed * dt;
+        boss.orbitAngle += boss.orbitDir * 0.34 * cycleSpeed * cfg.enemySpeed * bossSlowMult * dt;
         const tx = clamp(this.cx + Math.cos(boss.orbitAngle) * (orbitR * 1.04), 60, this.width - 60);
         const ty = clamp(this.cy + Math.sin(boss.orbitAngle) * (orbitR * 1.04), this.topSafePad + 54, this.height - this.bottomSafePad - 54);
         const moveAng = Math.atan2(ty - boss.y, tx - boss.x);
-        boss.angle = lerpAngle(boss.angle, moveAng, clamp(dt * 4.5, 0, 1));
-        boss.x += (tx - boss.x) * clamp(dt * 2.5, 0, 1);
-        boss.y += (ty - boss.y) * clamp(dt * 2.5, 0, 1);
+        boss.angle = lerpAngle(boss.angle, moveAng, clamp(dt * 4.5 * bossSlowMult, 0, 1));
+        boss.x += (tx - boss.x) * clamp(dt * 2.5 * bossSlowMult, 0, 1);
+        boss.y += (ty - boss.y) * clamp(dt * 2.5 * bossSlowMult, 0, 1);
 
-        boss.actionTimer -= dt;
+        boss.actionTimer -= dt * (0.62 + 0.38 * bossSlowMult);
         if (boss.actionTimer <= 0) {
           boss.actionTimer = Math.max(3.8, 6.8 - (boss.cycle - 1) * 0.55);
           const cap = Math.min(4, 1 + boss.cycle);
@@ -2615,16 +2656,16 @@ export class LighthouseGameEngine {
     } else {
       // Le Léviathan : orbits smoothly and summons brumes
       if (boss.stunTimer <= 0) {
-        boss.orbitAngle += boss.orbitDir * 0.3 * cycleSpeed * cfg.enemySpeed * dt;
+        boss.orbitAngle += boss.orbitDir * 0.3 * cycleSpeed * cfg.enemySpeed * bossSlowMult * dt;
         const wobbleR = orbitR + Math.sin(boss.phase * 0.8) * 26;
         const tx = clamp(this.cx + Math.cos(boss.orbitAngle) * wobbleR, 60, this.width - 60);
         const ty = clamp(this.cy + Math.sin(boss.orbitAngle) * wobbleR, this.topSafePad + 54, this.height - this.bottomSafePad - 54);
         const moveAng = Math.atan2(ty - boss.y, tx - boss.x);
-        boss.angle = lerpAngle(boss.angle, moveAng, clamp(dt * 4, 0, 1));
-        boss.x += (tx - boss.x) * clamp(dt * 2.2, 0, 1);
-        boss.y += (ty - boss.y) * clamp(dt * 2.2, 0, 1);
+        boss.angle = lerpAngle(boss.angle, moveAng, clamp(dt * 4 * bossSlowMult, 0, 1));
+        boss.x += (tx - boss.x) * clamp(dt * 2.2 * bossSlowMult, 0, 1);
+        boss.y += (ty - boss.y) * clamp(dt * 2.2 * bossSlowMult, 0, 1);
 
-        boss.actionTimer -= dt;
+        boss.actionTimer -= dt * (0.52 + 0.48 * bossSlowMult);
         if (boss.actionTimer <= 0) {
           boss.actionTimer = Math.max(4.2, 7.8 - (boss.cycle - 1) * 0.6);
           const cap = Math.min(5, 2 + boss.cycle);
@@ -3296,13 +3337,26 @@ export class LighthouseGameEngine {
       ctx.closePath();
       ctx.fill();
 
-      // Subtle ghostly rim keeps the shadow silhouette legible on deep water at any level
+      // Subtle ghostly rim turns warm gold when slowed by the simple lighthouse beam
       ctx.strokeStyle =
         m.burn > 0.15
           ? `rgba(253, 224, 71, ${0.45 + m.burn * 0.45})`
-          : `rgba(110, 231, 183, ${0.28 + Math.sin(m.phase * 0.9) * 0.1 + m.lit * 0.25})`;
-      ctx.lineWidth = 1.4;
+          : m.lit > 0.15
+            ? `rgba(242, 184, 75, ${0.38 + m.lit * 0.42})`
+            : `rgba(110, 231, 183, ${0.28 + Math.sin(m.phase * 0.9) * 0.1 + m.lit * 0.25})`;
+      ctx.lineWidth = m.lit > 0.15 && m.burn <= 0.15 ? 2.0 : 1.4;
       ctx.stroke();
+
+      // Golden containment ring when brume is held/slowed by the simple beam
+      if (m.lit > 0.22 && m.burn <= 0.04) {
+        ctx.strokeStyle = `rgba(242, 184, 75, ${m.lit * 0.42})`;
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 5]);
+        ctx.beginPath();
+        ctx.arc(0, 0, m.radius + 5, m.phase * 0.4, m.phase * 0.4 + TAU);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
 
       if (m.burn > 0.04) {
         ctx.strokeStyle = `rgba(242, 184, 75, ${0.42 + m.burn * 0.58})`;
@@ -3670,7 +3724,7 @@ export class LighthouseGameEngine {
       ctx.fill();
     }
 
-    // Mini stun stars ring
+    // Mini stun stars ring or golden light-slow shimmer ring
     if (boss.stunTimer > 0) {
       ctx.rotate(-boss.angle);
       ctx.strokeStyle = '#F2B84B';
@@ -3678,6 +3732,15 @@ export class LighthouseGameEngine {
       ctx.setLineDash([4, 6]);
       ctx.beginPath();
       ctx.arc(0, 0, boss.radius + 10, 0, TAU);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (this.bossSlowAlpha > 0.08) {
+      ctx.rotate(-boss.angle);
+      ctx.strokeStyle = `rgba(242, 184, 75, ${this.bossSlowAlpha * 0.58})`;
+      ctx.lineWidth = 1.9;
+      ctx.setLineDash([7, 7]);
+      ctx.beginPath();
+      ctx.arc(0, 0, boss.radius + 9 + Math.sin(boss.phase * 1.6) * 2, boss.phase * 0.25, boss.phase * 0.25 + TAU);
       ctx.stroke();
       ctx.setLineDash([]);
     }

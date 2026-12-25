@@ -120,7 +120,7 @@ export interface CloudLeaderboardRow {
 export interface CloudGameScoreRow {
   id: string;
   user_id: string;
-  game: 'phare' | 'surf';
+  game: 'phare' | 'surf' | 'blocks' | 'cosmos2048' | 'snake' | 'brick' | 'flappy' | 'jump';
   score: number;
   distance: number;
   night: number;
@@ -318,7 +318,7 @@ export async function updateCloudProfileIdentity(
 }
 
 export async function recordCloudGameRun(params: {
-  game: 'phare' | 'surf';
+  game: 'phare' | 'surf' | 'blocks' | 'cosmos2048' | 'snake' | 'brick' | 'flappy' | 'jump';
   score: number;
   distance?: number;
   night?: number;
@@ -362,7 +362,7 @@ export async function fetchGeneralWeeklyLeaderboard(limit = 50): Promise<CloudLe
 }
 
 export async function fetchGameWeeklyLeaderboard(
-  game: 'phare' | 'surf',
+  game: 'phare' | 'surf' | 'blocks' | 'cosmos2048' | 'snake' | 'brick' | 'flappy' | 'jump',
   limit = 50,
 ): Promise<CloudGameScoreRow[]> {
   if (!supabase) return [];
