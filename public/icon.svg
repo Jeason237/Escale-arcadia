@@ -1,32 +1,93 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <radialGradient id="sea" cx="50%" cy="46%" r="60%">
-      <stop offset="0%" stop-color="#1A425E" />
-      <stop offset="100%" stop-color="#071522" />
+    <radialGradient id="space" cx="50%" cy="48%" r="68%">
+      <stop offset="0%" stop-color="#111E42" />
+      <stop offset="55%" stop-color="#070D22" />
+      <stop offset="100%" stop-color="#040714" />
     </radialGradient>
-    <linearGradient id="beam" x1="0%" y1="50%" x2="100%" y2="50%">
-      <stop offset="0%" stop-color="#FFF4CC" stop-opacity="0.92" />
-      <stop offset="100%" stop-color="#F2B84B" stop-opacity="0" />
+    <radialGradient id="nebulaA" cx="26%" cy="76%" r="36%">
+      <stop offset="0%" stop-color="#3B2F8F" stop-opacity="0.42" />
+      <stop offset="100%" stop-color="#040714" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="nebulaB" cx="78%" cy="38%" r="34%">
+      <stop offset="0%" stop-color="#1E3A8A" stop-opacity="0.38" />
+      <stop offset="100%" stop-color="#040714" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="neon" x1="15%" y1="30%" x2="85%" y2="70%">
+      <stop offset="0%" stop-color="#F2B84B" />
+      <stop offset="48%" stop-color="#FB923C" />
+      <stop offset="100%" stop-color="#38BDF8" />
     </linearGradient>
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="7" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
   </defs>
-  <rect width="512" height="512" fill="url(#sea)" />
-  <!-- Golden sweeping beam -->
-  <polygon points="256,164 512,68 512,262" fill="url(#beam)" />
-  <!-- Ocean wave arcs -->
-  <path d="M76 382 Q156 358 256 382 T436 382" fill="none" stroke="#8FB2C9" stroke-width="10" stroke-linecap="round" opacity="0.35" />
-  <path d="M104 422 Q180 404 256 422 T408 422" fill="none" stroke="#D9E4EA" stroke-width="8" stroke-linecap="round" opacity="0.22" />
-  <!-- Rocky base -->
-  <ellipse cx="256" cy="364" rx="108" ry="26" fill="#1E2B36" />
-  <!-- Striped lighthouse tower -->
-  <polygon points="214,364 232,188 280,188 298,364" fill="#E8E2D5" />
-  <polygon points="222,292 227,242 285,242 290,292" fill="#CF3D2E" />
-  <polygon points="216,348 219,318 293,318 296,348" fill="#CF3D2E" />
-  <!-- Gallery deck -->
-  <rect x="218" y="178" width="76" height="14" rx="4" fill="#1E293B" />
-  <!-- Lantern room -->
-  <rect x="234" y="138" width="44" height="40" rx="4" fill="#F2B84B" />
-  <circle cx="256" cy="158" r="14" fill="#FFFBEB" />
-  <!-- Dome roof -->
-  <path d="M226 138 Q256 96 286 138 Z" fill="#CF3D2E" />
-  <circle cx="256" cy="108" r="7" fill="#F2B84B" />
+
+  <!-- Deep space backdrop -->
+  <rect width="512" height="512" fill="url(#space)" />
+  <rect width="512" height="512" fill="url(#nebulaA)" />
+  <rect width="512" height="512" fill="url(#nebulaB)" />
+
+  <!-- Subtle stars -->
+  <g fill="#F8FAFC">
+    <circle cx="96" cy="112" r="3" opacity="0.85" />
+    <circle cx="152" cy="76" r="2" opacity="0.6" />
+    <circle cx="388" cy="96" r="3.2" fill="#7DD3FC" opacity="0.9" />
+    <circle cx="430" cy="168" r="2.2" opacity="0.7" />
+    <circle cx="72" cy="264" r="2" opacity="0.55" />
+    <circle cx="118" cy="404" r="3" fill="#F2B84B" opacity="0.8" />
+    <circle cx="236" cy="428" r="2.2" opacity="0.55" />
+    <circle cx="372" cy="412" r="2.5" opacity="0.7" />
+    <circle cx="446" cy="342" r="3" fill="#FDE68A" opacity="0.85" />
+    <circle cx="290" cy="84" r="2" opacity="0.65" />
+    <circle cx="204" cy="128" r="1.8" opacity="0.5" />
+    <circle cx="328" cy="144" r="1.8" opacity="0.5" />
+  </g>
+
+  <!-- Luminous controller outline -->
+  <g fill="none" stroke="url(#neon)" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)">
+    <!-- Shoulder bumpers -->
+    <path d="M150 172 C156 154, 184 150, 200 164" stroke-width="11" />
+    <path d="M312 164 C328 150, 356 154, 362 172" stroke-width="11" />
+
+    <!-- Main gamepad contour -->
+    <path
+      d="M174 166
+         H338
+         C366 166, 386 184, 394 218
+         L408 286
+         C416 322, 402 350, 378 352
+         C356 354, 340 336, 324 316
+         C314 303, 304 298, 286 298
+         H226
+         C208 298, 198 303, 188 316
+         C172 336, 156 354, 134 352
+         C110 350, 96 322, 104 286
+         L118 218
+         C126 184, 146 166, 174 166 Z"
+      fill="#0A1530"
+      fill-opacity="0.45"
+      stroke-width="13"
+    />
+
+    <!-- D-Pad outline (left) -->
+    <path
+      d="M168 202 H188 V220 H206 V240 H188 V258 H168 V240 H150 V220 H168 Z"
+      stroke-width="9"
+    />
+
+    <!-- Analog stick rings -->
+    <circle cx="218" cy="264" r="18" stroke-width="9" />
+    <circle cx="294" cy="264" r="18" stroke-width="9" />
+
+    <!-- Four diamond action buttons (right) -->
+    <rect x="326" y="196" width="18" height="18" rx="3" transform="rotate(45 335 205)" stroke-width="8" />
+    <rect x="352" y="220" width="18" height="18" rx="3" transform="rotate(45 361 229)" stroke-width="8" />
+    <rect x="300" y="220" width="18" height="18" rx="3" transform="rotate(45 309 229)" stroke-width="8" />
+    <rect x="326" y="244" width="18" height="18" rx="3" transform="rotate(45 335 253)" stroke-width="8" />
+  </g>
 </svg>

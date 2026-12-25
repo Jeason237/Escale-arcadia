@@ -51,6 +51,7 @@ import type { AccountSubTab } from './AccountView';
 import { AccueilView } from './AccueilView';
 import { CosmicBackdrop } from './CosmicBackdrop';
 import { CosmosCoin } from './CosmosCoin';
+import { OfflineIndicator } from './OfflineIndicator';
 
 const AccountView = lazy(() => import('./AccountView').then((m) => ({ default: m.AccountView })));
 const ChatView = lazy(() => import('./ChatView').then((m) => ({ default: m.ChatView })));
@@ -278,6 +279,7 @@ export function PlatformHub({ activeTab, onTabChange, stats, onPlayPhare, onPlay
 
       {/* Compact single-row Top App Bar */}
       <header className="relative z-20 shrink-0 border-b border-white/8 bg-[#060C18]/88 backdrop-blur-md pt-safe">
+        <OfflineIndicator variant="bar" />
         <div className="mx-auto flex h-13 sm:h-14 max-w-4xl items-center justify-between gap-4 px-4 sm:px-6">
           <span className="font-script text-[1.6rem] sm:text-[1.85rem] font-bold leading-none text-grad-sunset pr-1 whitespace-nowrap shrink-0">
             Escale Arcadia

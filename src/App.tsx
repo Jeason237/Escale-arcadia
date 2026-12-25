@@ -440,7 +440,7 @@ function AppContent() {
         activeGame !== 'hub' ? 'touch-none' : ''
       }`}
     >
-      <OfflineIndicator />
+      {!isHub && <OfflineIndicator variant="floating" />}
       {/* Title backdrop only mounted when Le Phare is active */}
       {activeGame === 'phare' && (
         <div
