@@ -153,9 +153,9 @@ DECLARE
   v_name TEXT;
   v_avatar TEXT;
   v_allowed_avatars TEXT[] := ARRAY[
-    'ninja', 'lion', 'wolf', 'valkyrie', 'panther', 'kitsune',
-    'mecha', 'titan', 'dragon', 'ape', 'mage', 'owl',
-    'surfer', 'captain', 'shark', 'astronaut', 'kraken', 'phoenix'
+    'ninja', 'luna', 'lion', 'nova', 'wolf', 'sirene', 'valkyrie', 'sakura',
+    'panther', 'athena', 'kitsune', 'aurora', 'mecha', 'titan', 'dragon', 'ape',
+    'mage', 'owl', 'surfer', 'captain', 'shark', 'astronaut', 'kraken', 'phoenix'
   ];
 BEGIN
   PERFORM set_config('app.trusted_rpc', 'true', true);
@@ -202,10 +202,15 @@ END;
 $$;
 
 -- Promote owner account if already created before running this script
-UPDATE public.profiles p
-SET is_admin = true
-FROM auth.users u
-WHERE p.id = u.id AND lower(COALESCE(u.email, '')) = 'oppeningblague@gmail.com' AND p.is_admin = false;
+DO $$
+BEGIN
+  PERFORM set_config('app.trusted_rpc', 'true', true);
+  UPDATE public.profiles p
+  SET is_admin = true
+  FROM auth.users u
+  WHERE p.id = u.id AND lower(COALESCE(u.email, '')) = 'oppeningblague@gmail.com' AND p.is_admin = false;
+END;
+$$;
 
 DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
@@ -308,6 +313,7 @@ CREATE TABLE IF NOT EXISTS public.game_scores (
 
 -- Safe idempotent migration for existing databases adding all arcade games
 ALTER TABLE public.game_scores DROP CONSTRAINT IF EXISTS game_scores_game_check;
+DELETE FROM public.game_scores WHERE game NOT IN ('phare', 'surf', 'blocks', 'cosmos2048', 'snake', 'brick', 'flappy', 'jump');
 ALTER TABLE public.game_scores ADD CONSTRAINT game_scores_game_check CHECK (game IN ('phare', 'surf', 'blocks', 'cosmos2048', 'snake', 'brick', 'flappy', 'jump'));
 
 CREATE INDEX IF NOT EXISTS idx_game_scores_week_game ON public.game_scores(week_key, game, score DESC, distance DESC);
