@@ -47,8 +47,8 @@ if (typeof window !== 'undefined') {
     requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
   };
   if (typeof w.requestIdleCallback === 'function') {
-    w.requestIdleCallback(warmSecondary, { timeout: 800 });
+    w.requestIdleCallback(warmSecondary, { timeout: 2200 });
   } else {
-    window.setTimeout(warmSecondary, 120);
+    window.setTimeout(warmSecondary, 900);
   }
 }

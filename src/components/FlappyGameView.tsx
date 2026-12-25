@@ -453,7 +453,7 @@ export function FlappyGameView({ onExitToHub }: FlappyGameViewProps) {
               </p>
               <p className="flex items-start gap-2.5">
                 <Compass className="w-4 h-4 mt-0.5 text-[#7DD3FC] shrink-0" />
-                <span>Attrapez les <strong className="text-[#FDE047]">anneaux dorés</strong> pour gagner +25 pts et augmenter vos Cosmos et XP dès 2 portails franchis !</span>
+                <span>Attrapez les <strong className="text-[#FDE047]">anneaux dorés</strong> pour gagner +25 pts et augmenter vos Cosmos et XP dès 4 portails ou 3 anneaux !</span>
               </p>
             </div>
             <div className="px-5 py-3.5 border-t border-white/10">
@@ -517,7 +517,7 @@ export function FlappyGameView({ onExitToHub }: FlappyGameViewProps) {
               <div className="rounded-xl bg-[#38BDF8]/10 border border-[#38BDF8]/30 px-3 py-3.5 flex flex-col items-center">
                 <div className="text-[11px] font-medium text-[#BAE6FD]">XP</div>
                 <div className="mt-1 font-mono-tabular text-xl font-bold text-[#7DD3FC]">
-                  +{formatNum(earnedXp)}
+                  +{formatNum(earnedXp)} XP
                 </div>
               </div>
             </div>

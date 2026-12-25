@@ -60,7 +60,7 @@ export function LegalDocModal({ doc, onClose }: LegalModalProps) {
               <section className="space-y-1.5">
                 <h3 className="font-semibold text-[#FAF8F4]">1. Objet</h3>
                 <p>
-                  Escale Arcadia est une plateforme de mini-jeux 2D gratuits (<em>Le Phare</em>, <em>Marée Vive</em>, <em>Blocs Cosmos</em>) intégrant un chat communautaire, des classements hebdomadaires, un système de parrainage et un espace de publicités sponsorisées entre joueurs.
+                  Escale Arcadia est une plateforme de mini-jeux 2D gratuits (<em>Le Phare</em>, <em>Marée Vive</em>, <em>Blocs Cosmos</em>, <em>2048 Cosmos</em>, <em>Snake Nebula</em>, <em>Casse-Briques Cosmos</em>, <em>Vol Stellaire</em>, <em>Jump Cosmos</em>) intégrant un chat communautaire, des classements hebdomadaires, un système de parrainage et un espace de publicités sponsorisées entre joueurs.
                 </p>
               </section>
               <section className="space-y-1.5">

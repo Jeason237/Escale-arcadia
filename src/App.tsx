@@ -1,4 +1,4 @@
-import { Component, Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Component, Suspense, lazy, startTransition, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   Anchor,
@@ -33,26 +33,25 @@ import { SponsoredInterstitialModal } from './components/SponsoredInterstitialMo
 import type { BossKind, HudSnapshot, UpgradeId } from './game/types';
 import TITLE_BACKDROP_WEBP from './assets/images/lighthouse_title_fast.webp';
 
-const loadPhareEngine = () => import('./game/engine');
-const loadSurfView = () => import('./components/SurfGameView');
-const loadBlocksView = () => import('./components/BlocksGameView');
+const loadPhareEngine = () => import('./game/engine').then((m) => m.LighthouseGameEngine);
+const loadSurfGameView = () => import('./components/SurfGameView');
+const loadBlocksGameView = () => import('./components/BlocksGameView');
 const loadCosmos2048View = () => import('./components/Cosmos2048View');
-const loadSnakeView = () => import('./components/SnakeGameView');
-const loadBrickView = () => import('./components/BrickGameView');
-const loadFlappyView = () => import('./components/FlappyGameView');
-const loadJumpView = () => import('./components/JumpGameView');
+const loadSnakeGameView = () => import('./components/SnakeGameView');
+const loadBrickGameView = () => import('./components/BrickGameView');
+const loadFlappyGameView = () => import('./components/FlappyGameView');
+const loadJumpGameView = () => import('./components/JumpGameView');
 
-const SurfGameView = lazy(() => loadSurfView().then((m) => ({ default: m.SurfGameView })));
-const BlocksGameView = lazy(() => loadBlocksView().then((m) => ({ default: m.BlocksGameView })));
-const Cosmos2048View = lazy(() =>
-  loadCosmos2048View().then((m) => ({ default: m.Cosmos2048View })),
-);
-const SnakeGameView = lazy(() => loadSnakeView().then((m) => ({ default: m.SnakeGameView })));
-const BrickGameView = lazy(() => loadBrickView().then((m) => ({ default: m.BrickGameView })));
-const FlappyGameView = lazy(() => loadFlappyView().then((m) => ({ default: m.FlappyGameView })));
-const JumpGameView = lazy(() => loadJumpView().then((m) => ({ default: m.JumpGameView })));
+const SurfGameView = lazy(() => loadSurfGameView().then((m) => ({ default: m.SurfGameView })));
+const BlocksGameView = lazy(() => loadBlocksGameView().then((m) => ({ default: m.BlocksGameView })));
+const Cosmos2048View = lazy(() => loadCosmos2048View().then((m) => ({ default: m.Cosmos2048View })));
+const SnakeGameView = lazy(() => loadSnakeGameView().then((m) => ({ default: m.SnakeGameView })));
+const BrickGameView = lazy(() => loadBrickGameView().then((m) => ({ default: m.BrickGameView })));
+const FlappyGameView = lazy(() => loadFlappyGameView().then((m) => ({ default: m.FlappyGameView })));
+const JumpGameView = lazy(() => loadJumpGameView().then((m) => ({ default: m.JumpGameView })));
 
 const prefetchedGames = new Set<GameId>();
+
 function prefetchGame(game: GameId): void {
   if (prefetchedGames.has(game)) return;
   prefetchedGames.add(game);
@@ -61,41 +60,27 @@ function prefetchGame(game: GameId): void {
       void loadPhareEngine();
       break;
     case 'surf':
-      void loadSurfView();
+      void loadSurfGameView();
       break;
     case 'blocks':
-      void loadBlocksView();
+      void loadBlocksGameView();
       break;
     case 'cosmos2048':
       void loadCosmos2048View();
       break;
     case 'snake':
-      void loadSnakeView();
+      void loadSnakeGameView();
       break;
     case 'brick':
-      void loadBrickView();
+      void loadBrickGameView();
       break;
     case 'flappy':
-      void loadFlappyView();
+      void loadFlappyGameView();
       break;
     case 'jump':
-      void loadJumpView();
+      void loadJumpGameView();
       break;
   }
-}
-
-function GameLoadingFallback({ label, accent }: { label: string; accent: string }) {
-  return (
-    <div className="fixed inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-[#040714] text-[#F4F1EA]">
-      <div
-        className="h-8 w-8 rounded-full border-2 border-white/15 animate-spin"
-        style={{ borderTopColor: accent }}
-      />
-      <span className="font-editorial text-lg font-bold tracking-tight text-[#FAF8F4]">
-        {label}
-      </span>
-    </div>
-  );
 }
 
 const INITIAL_HUD: HudSnapshot = {
@@ -255,6 +240,7 @@ function AppContent() {
   const [earnedXp, setEarnedXp] = useState(0);
   const prevPhareStateRef = useRef<HudSnapshot['state']>('TITLE_MENU');
   const cosmosAwardedRef = useRef(false);
+  const pendingPhareStartRef = useRef(false);
   const initialActiveRef = useRef<ActiveGame>(readInitialActiveGame());
   const [activeGame, setActiveGame] = useState<ActiveGame>(initialActiveRef.current);
   const [hubTab, setHubTab] = useState<HubTab>('accueil');
@@ -271,42 +257,26 @@ function AppContent() {
     detectAndApplyUrlReferral(getOrCreateUserCode());
   }, []);
 
-  // Warm top game chunks gently after first paint; remaining chunks prefetch on hover/touch
   useEffect(() => {
-    const warmPrimary = () => {
-      prefetchGame('phare');
-      prefetchGame('surf');
-      prefetchGame('blocks');
-    };
-    const warmSecondary = () => {
-      prefetchGame('cosmos2048');
-      prefetchGame('snake');
-      prefetchGame('brick');
-      prefetchGame('flappy');
-      prefetchGame('jump');
-    };
-    let secondaryTimer: number | undefined;
-    const w = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-    if (typeof w.requestIdleCallback === 'function') {
-      const id = w.requestIdleCallback(() => {
-        warmPrimary();
-        secondaryTimer = window.setTimeout(warmSecondary, 1400);
-      }, { timeout: 1200 });
-      return () => {
-        w.cancelIdleCallback?.(id);
-        if (secondaryTimer) window.clearTimeout(secondaryTimer);
-      };
-    }
-    const timer = window.setTimeout(() => {
-      warmPrimary();
-      secondaryTimer = window.setTimeout(warmSecondary, 1400);
-    }, 450);
+    const gamesOrder: GameId[] = [
+      'phare',
+      'surf',
+      'blocks',
+      'cosmos2048',
+      'snake',
+      'brick',
+      'flappy',
+      'jump',
+    ];
+    const timers: number[] = [];
+    gamesOrder.forEach((game, idx) => {
+      const id = window.setTimeout(() => {
+        prefetchGame(game);
+      }, 220 + idx * 140);
+      timers.push(id);
+    });
     return () => {
-      window.clearTimeout(timer);
-      if (secondaryTimer) window.clearTimeout(secondaryTimer);
+      timers.forEach((id) => window.clearTimeout(id));
     };
   }, []);
 
@@ -389,11 +359,11 @@ function AppContent() {
   useEffect(() => {
     if (activeGame !== 'phare' || engineRef.current) return;
     let cancelled = false;
-    loadPhareEngine().then(({ LighthouseGameEngine }) => {
+    void loadPhareEngine().then((EngineCtor) => {
       if (cancelled || engineRef.current) return;
       const canvas = canvasRef.current;
       if (!canvas) return;
-      const engine = new LighthouseGameEngine(canvas, (snapshot) => {
+      const engine = new EngineCtor(canvas, (snapshot) => {
         handlePhareHudRef.current(snapshot);
       });
       engineRef.current = engine;
@@ -401,6 +371,9 @@ function AppContent() {
       if (initialActiveRef.current === 'phare') {
         initialActiveRef.current = 'hub';
         engine.restoreSessionRun();
+      } else if (pendingPhareStartRef.current) {
+        pendingPhareStartRef.current = false;
+        engine.startNewGame();
       }
     });
     return () => {
@@ -462,50 +435,75 @@ function AppContent() {
 
   const savedStats = loadSaveStats();
 
+  const handleHubTabChange = (nextTab: HubTab) => {
+    startTransition(() => {
+      setHubTab(nextTab);
+    });
+  };
+
   const handlePlayFromHub = () => {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
+    prefetchGame('phare');
     setGuideOpen(false);
     setOpenInfoId(null);
+    pendingPhareStartRef.current = false;
     engineRef.current?.setDormant(false);
     engineRef.current?.returnToTitle();
-    setActiveGame('phare');
+    startTransition(() => {
+      setActiveGame('phare');
+    });
   };
 
   const handlePlaySurfFromHub = () => {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
-    setActiveGame('surf');
+    prefetchGame('surf');
+    startTransition(() => {
+      setActiveGame('surf');
+    });
   };
 
   const handlePlayBlocksFromHub = () => {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
-    setActiveGame('blocks');
+    prefetchGame('blocks');
+    startTransition(() => {
+      setActiveGame('blocks');
+    });
   };
 
   const handlePlayCosmos2048FromHub = () => {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
-    setActiveGame('cosmos2048');
+    prefetchGame('cosmos2048');
+    startTransition(() => {
+      setActiveGame('cosmos2048');
+    });
   };
 
   const handlePlaySnakeFromHub = () => {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
-    setActiveGame('snake');
+    prefetchGame('snake');
+    startTransition(() => {
+      setActiveGame('snake');
+    });
   };
 
   const launchGame = (game: GameId) => {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
-    setActiveGame(game);
+    prefetchGame(game);
+    startTransition(() => {
+      setActiveGame(game);
+    });
   };
 
   const handleStart = () => {
@@ -514,8 +512,16 @@ function AppContent() {
     }
     setGuideOpen(false);
     setOpenInfoId(null);
-    setActiveGame('phare');
-    engineRef.current?.startNewGame();
+    startTransition(() => {
+      setActiveGame('phare');
+    });
+    if (engineRef.current) {
+      pendingPhareStartRef.current = false;
+      engineRef.current.startNewGame();
+    } else {
+      pendingPhareStartRef.current = true;
+      void loadPhareEngine();
+    }
   };
   const handleSelectUpgrade = (id: UpgradeId) => {
     setOpenInfoId(null);
@@ -542,19 +548,25 @@ function AppContent() {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
+    pendingPhareStartRef.current = false;
     setGuideOpen(false);
     setOpenInfoId(null);
-    setHubTab('jeu');
-    setActiveGame('hub');
+    startTransition(() => {
+      setHubTab('jeu');
+      setActiveGame('hub');
+    });
     engineRef.current?.returnToTitle();
   };
   const handleReturnToGameMenu = () => {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
+    pendingPhareStartRef.current = false;
     setGuideOpen(false);
     setOpenInfoId(null);
-    setActiveGame('phare');
+    startTransition(() => {
+      setActiveGame('phare');
+    });
     engineRef.current?.returnToTitle();
   };
   const handleToggleMute = () => engineRef.current?.toggleMute();
@@ -1108,7 +1120,7 @@ function AppContent() {
       {isHub && (
         <PlatformHub
           activeTab={hubTab}
-          onTabChange={setHubTab}
+          onTabChange={handleHubTabChange}
           stats={savedStats}
           onPlayPhare={handlePlayFromHub}
           onPlaySurf={handlePlaySurfFromHub}
@@ -1122,54 +1134,28 @@ function AppContent() {
         />
       )}
 
-      {/* Marée Vive 2D Surf Runner */}
-      {activeGame === 'surf' && (
-        <Suspense fallback={<GameLoadingFallback label="Marée Vive" accent="#FB923C" />}>
-          <SurfGameView onExitToHub={handleReturnToHub} />
-        </Suspense>
-      )}
+      <Suspense fallback={null}>
+        {/* Marée Vive 2D Surf Runner */}
+        {activeGame === 'surf' && <SurfGameView onExitToHub={handleReturnToHub} />}
 
-      {/* Blocs Cosmos 10x10 Block Puzzle */}
-      {activeGame === 'blocks' && (
-        <Suspense fallback={<GameLoadingFallback label="Blocs Cosmos" accent="#A78BFA" />}>
-          <BlocksGameView onExitToHub={handleReturnToHub} />
-        </Suspense>
-      )}
+        {/* Blocs Cosmos 10x10 Block Puzzle */}
+        {activeGame === 'blocks' && <BlocksGameView onExitToHub={handleReturnToHub} />}
 
-      {/* 2048 Cosmos 4x4 Cosmic Tile Merge */}
-      {activeGame === 'cosmos2048' && (
-        <Suspense fallback={<GameLoadingFallback label="2048 Cosmos" accent="#38BDF8" />}>
-          <Cosmos2048View onExitToHub={handleReturnToHub} />
-        </Suspense>
-      )}
+        {/* 2048 Cosmos 4x4 Cosmic Tile Merge */}
+        {activeGame === 'cosmos2048' && <Cosmos2048View onExitToHub={handleReturnToHub} />}
 
-      {/* Snake Nebula Neon Arcade Serpent */}
-      {activeGame === 'snake' && (
-        <Suspense fallback={<GameLoadingFallback label="Snake Nebula" accent="#34D399" />}>
-          <SnakeGameView onExitToHub={handleReturnToHub} />
-        </Suspense>
-      )}
+        {/* Snake Nebula Neon Arcade Serpent */}
+        {activeGame === 'snake' && <SnakeGameView onExitToHub={handleReturnToHub} />}
 
-      {/* Casse-Briques Cosmos */}
-      {activeGame === 'brick' && (
-        <Suspense fallback={<GameLoadingFallback label="Casse-Briques Cosmos" accent="#FB7185" />}>
-          <BrickGameView onExitToHub={handleReturnToHub} />
-        </Suspense>
-      )}
+        {/* Casse-Briques Cosmos */}
+        {activeGame === 'brick' && <BrickGameView onExitToHub={handleReturnToHub} />}
 
-      {/* Vol Stellaire */}
-      {activeGame === 'flappy' && (
-        <Suspense fallback={<GameLoadingFallback label="Vol Stellaire" accent="#FACC15" />}>
-          <FlappyGameView onExitToHub={handleReturnToHub} />
-        </Suspense>
-      )}
+        {/* Vol Stellaire */}
+        {activeGame === 'flappy' && <FlappyGameView onExitToHub={handleReturnToHub} />}
 
-      {/* Jump Cosmos */}
-      {activeGame === 'jump' && (
-        <Suspense fallback={<GameLoadingFallback label="Jump Cosmos" accent="#34D399" />}>
-          <JumpGameView onExitToHub={handleReturnToHub} />
-        </Suspense>
-      )}
+        {/* Jump Cosmos */}
+        {activeGame === 'jump' && <JumpGameView onExitToHub={handleReturnToHub} />}
+      </Suspense>
 
       {/* Le Phare Dedicated Title Menu */}
       {isTitle && (

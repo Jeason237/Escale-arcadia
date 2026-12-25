@@ -1,10 +1,10 @@
+import './index.css';
 import {createRoot} from 'react-dom/client';
 import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
 import {AuthProvider} from './contexts/AuthContext.tsx';
 import './hooks/usePWAInstall';
 import './lib/imagePreload';
-import './index.css';
 
 if (import.meta.env.PROD) {
   registerSW({

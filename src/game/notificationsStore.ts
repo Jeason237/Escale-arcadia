@@ -48,9 +48,9 @@ function buildInitialNotifications(): PlatformNotification[] {
       actionTab: 'chat',
     },
     {
-      id: 'notif_maree_vive',
-      title: 'Marée Vive disponible',
-      message: 'Surfez sur la côte volcanique, esquivez les récifs et gagnez des Cosmos.',
+      id: 'notif_catalog_games',
+      title: '8 jeux d’arcade disponibles',
+      message: 'Le Phare, Marée Vive, Blocs, 2048, Snake, Casse-Briques, Vol Stellaire et Jump Cosmos vous attendent.',
       createdAt: now - 1000 * 60 * 5,
       category: 'game',
       read: false,

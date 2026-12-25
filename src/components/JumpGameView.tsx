@@ -569,7 +569,7 @@ export function JumpGameView({ onExitToHub }: JumpGameViewProps) {
               <div className="rounded-xl bg-[#38BDF8]/10 border border-[#38BDF8]/30 px-3 py-3.5 flex flex-col items-center">
                 <div className="text-[11px] font-medium text-[#BAE6FD]">XP</div>
                 <div className="mt-1 font-mono-tabular text-xl font-bold text-[#7DD3FC]">
-                  +{formatNum(earnedXp)}
+                  +{formatNum(earnedXp)} XP
                 </div>
               </div>
             </div>

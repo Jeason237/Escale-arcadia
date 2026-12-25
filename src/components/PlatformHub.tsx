@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Anchor,
   Bell,
@@ -69,16 +69,21 @@ const loadAccountView = () => import('./AccountView');
 const loadChatView = () => import('./ChatView');
 const loadGamePollSection = () => import('./GamePollSection');
 const loadNotificationsModal = () => import('./NotificationsModal');
+const loadCreateAdModal = () => import('./CreateAdModal');
 
 const AccountView = lazy(() => loadAccountView().then((m) => ({ default: m.AccountView })));
 const ChatView = lazy(() => loadChatView().then((m) => ({ default: m.ChatView })));
-const GamePollSection = lazy(() =>
-  loadGamePollSection().then((m) => ({ default: m.GamePollSection })),
-);
+const GamePollSection = lazy(() => loadGamePollSection().then((m) => ({ default: m.GamePollSection })));
 const NotificationsModal = lazy(() =>
   loadNotificationsModal().then((m) => ({ default: m.NotificationsModal })),
 );
-const CreateAdModal = lazy(() => import('./CreateAdModal').then((m) => ({ default: m.CreateAdModal })));
+const CreateAdModal = lazy(() => loadCreateAdModal().then((m) => ({ default: m.CreateAdModal })));
+
+function prefetchHubTab(tab: HubTab): void {
+  if (tab === 'chat') void loadChatView();
+  else if (tab === 'compte') void loadAccountView();
+  else if (tab === 'jeu') void loadGamePollSection();
+}
 
 export type HubTab = 'accueil' | 'jeu' | 'chat' | 'compte';
 export type GameId =
@@ -204,31 +209,34 @@ export function PlatformHub({
   }, [configured, user, refreshProfile]);
 
   useEffect(() => {
+    const loaders = [
+      loadChatView,
+      loadAccountView,
+      loadGamePollSection,
+      loadNotificationsModal,
+      loadCreateAdModal,
+    ];
+    const timers = loaders.map((loader, idx) =>
+      window.setTimeout(() => {
+        void loader();
+      }, 60 + idx * 80),
+    );
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
+
+  useEffect(() => {
     if (activeTab === 'chat') {
-      setChatMounted(true);
+      startTransition(() => {
+        setChatMounted(true);
+      });
     } else if (activeTab === 'compte') {
-      setAccountMounted(true);
+      startTransition(() => {
+        setAccountMounted(true);
+      });
     }
   }, [activeTab]);
-
-  // Idle-prefetch Chat, Account, and Poll chunks so tab switches stay instantaneous
-  useEffect(() => {
-    const warmHubViews = () => {
-      void loadChatView();
-      void loadAccountView();
-      void loadGamePollSection();
-    };
-    const w = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-    if (typeof w.requestIdleCallback === 'function') {
-      const id = w.requestIdleCallback(warmHubViews, { timeout: 900 });
-      return () => w.cancelIdleCallback?.(id);
-    }
-    const t = window.setTimeout(warmHubViews, 350);
-    return () => window.clearTimeout(t);
-  }, []);
 
   useEffect(() => {
     const syncNotifications = () => {
@@ -305,10 +313,13 @@ export function PlatformHub({
   };
 
   const handleTabChange = (nextTab: HubTab, targetSubTab?: AccountSubTab) => {
-    if (targetSubTab) {
-      setAccountSubTab(targetSubTab);
-    }
-    onTabChange(nextTab);
+    prefetchHubTab(nextTab);
+    startTransition(() => {
+      if (targetSubTab) {
+        setAccountSubTab(targetSubTab);
+      }
+      onTabChange(nextTab);
+    });
     if (nextTab === 'compte' || nextTab === 'accueil') {
       const now = Date.now();
       if (now - lastCloudSyncRef.current < 15000) return;
@@ -585,10 +596,14 @@ export function PlatformHub({
             <button
               type="button"
               onPointerEnter={() => void loadNotificationsModal()}
+              onPointerDown={() => void loadNotificationsModal()}
               onTouchStart={() => void loadNotificationsModal()}
               onClick={() => {
+                void loadNotificationsModal();
                 setNotifications(loadNotifications());
-                setNotificationsOpen(true);
+                startTransition(() => {
+                  setNotificationsOpen(true);
+                });
               }}
               aria-label={
                 unreadNotificationsCount > 0
@@ -626,13 +641,7 @@ export function PlatformHub({
                 : 'hidden'
             }
           >
-            <Suspense
-              fallback={
-                <div className="flex flex-1 items-center justify-center py-16">
-                  <div className="h-7 w-7 rounded-full border-2 border-white/15 border-t-[#F2B84B] animate-spin" />
-                </div>
-              }
-            >
+            <Suspense fallback={null}>
               <ChatView
                 playerName={playerName}
                 userCode={userCode}
@@ -655,7 +664,12 @@ export function PlatformHub({
                 onGoToGames={() => handleTabChange('jeu')}
                 onGoToRanking={() => handleTabChange('compte', 'classement')}
                 onGoToAccount={() => handleTabChange('compte', 'profil')}
-                onOpenCreateAd={() => setCreateAdOpen(true)}
+                onOpenCreateAd={() => {
+                  void loadCreateAdModal();
+                  startTransition(() => {
+                    setCreateAdOpen(true);
+                  });
+                }}
               />
             )}
 
@@ -691,6 +705,7 @@ export function PlatformHub({
                           type="button"
                           onClick={onPlayPhare}
                           onPointerEnter={() => onPrefetchGame?.('phare')}
+                          onPointerDown={() => onPrefetchGame?.('phare')}
                           onTouchStart={() => onPrefetchGame?.('phare')}
                           className="flex-1 inline-flex items-center justify-center gap-1 min-h-[34px] px-2.5 py-1 rounded-lg bg-[#F2B84B] text-[#0A1826] text-xs font-semibold hover:bg-[#F7C766] transition-colors whitespace-nowrap"
                         >
@@ -699,6 +714,7 @@ export function PlatformHub({
                         </button>
                         <button
                           type="button"
+                          onPointerEnter={() => onPrefetchGame?.('phare')}
                           onClick={() => setInspectTarget('phare')}
                           className="inline-flex items-center justify-center min-h-[34px] min-w-[34px] rounded-lg bg-white/14 text-[#F4F1EA] hover:bg-white/24 transition-colors"
                           aria-label="Voir Le Phare"
@@ -726,6 +742,7 @@ export function PlatformHub({
                           type="button"
                           onClick={onPlaySurf}
                           onPointerEnter={() => onPrefetchGame?.('surf')}
+                          onPointerDown={() => onPrefetchGame?.('surf')}
                           onTouchStart={() => onPrefetchGame?.('surf')}
                           className="flex-1 inline-flex items-center justify-center gap-1 min-h-[34px] sm:min-h-[36px] px-2.5 py-1 rounded-lg bg-[#FB923C] text-[#0A0B12] text-xs font-semibold hover:bg-[#FDBA74] active:scale-[0.98] transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FB923C]"
                         >
@@ -734,6 +751,7 @@ export function PlatformHub({
                         </button>
                         <button
                           type="button"
+                          onPointerEnter={() => onPrefetchGame?.('surf')}
                           onClick={() => setInspectTarget('surf')}
                           className="inline-flex items-center justify-center min-h-[34px] sm:min-h-[36px] min-w-[34px] rounded-lg bg-white/12 text-[#F4F1EA] hover:bg-white/20 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FB923C]"
                           aria-label="Voir Marée Vive"
@@ -761,6 +779,7 @@ export function PlatformHub({
                           type="button"
                           onClick={onPlayBlocks}
                           onPointerEnter={() => onPrefetchGame?.('blocks')}
+                          onPointerDown={() => onPrefetchGame?.('blocks')}
                           onTouchStart={() => onPrefetchGame?.('blocks')}
                           className="flex-1 inline-flex items-center justify-center gap-1 min-h-[34px] sm:min-h-[36px] px-2.5 py-1 rounded-lg bg-[#A78BFA] text-[#090C18] text-xs font-semibold hover:bg-[#C4B5FD] active:scale-[0.98] transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A78BFA]"
                         >
@@ -769,6 +788,7 @@ export function PlatformHub({
                         </button>
                         <button
                           type="button"
+                          onPointerEnter={() => onPrefetchGame?.('blocks')}
                           onClick={() => setInspectTarget('blocks')}
                           className="inline-flex items-center justify-center min-h-[34px] sm:min-h-[36px] min-w-[34px] rounded-lg bg-white/12 text-[#F4F1EA] hover:bg-white/20 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A78BFA]"
                           aria-label="Voir Blocs Cosmos"
@@ -796,6 +816,7 @@ export function PlatformHub({
                           type="button"
                           onClick={onPlayCosmos2048}
                           onPointerEnter={() => onPrefetchGame?.('cosmos2048')}
+                          onPointerDown={() => onPrefetchGame?.('cosmos2048')}
                           onTouchStart={() => onPrefetchGame?.('cosmos2048')}
                           className="flex-1 inline-flex items-center justify-center gap-1 min-h-[34px] sm:min-h-[36px] px-2.5 py-1 rounded-lg bg-[#38BDF8] text-[#041322] text-xs font-semibold hover:bg-[#7DD3FC] active:scale-[0.98] transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
                         >
@@ -804,6 +825,7 @@ export function PlatformHub({
                         </button>
                         <button
                           type="button"
+                          onPointerEnter={() => onPrefetchGame?.('cosmos2048')}
                           onClick={() => setInspectTarget('cosmos2048')}
                           className="inline-flex items-center justify-center min-h-[34px] sm:min-h-[36px] min-w-[34px] rounded-lg bg-white/12 text-[#F4F1EA] hover:bg-white/20 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
                           aria-label="Voir 2048 Cosmos"
@@ -831,6 +853,7 @@ export function PlatformHub({
                           type="button"
                           onClick={onPlaySnake}
                           onPointerEnter={() => onPrefetchGame?.('snake')}
+                          onPointerDown={() => onPrefetchGame?.('snake')}
                           onTouchStart={() => onPrefetchGame?.('snake')}
                           className="flex-1 inline-flex items-center justify-center gap-1 min-h-[34px] sm:min-h-[36px] px-2.5 py-1 rounded-lg bg-[#34D399] text-[#051A13] text-xs font-semibold hover:bg-[#6EE7B7] active:scale-[0.98] transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#34D399]"
                         >
@@ -839,6 +862,7 @@ export function PlatformHub({
                         </button>
                         <button
                           type="button"
+                          onPointerEnter={() => onPrefetchGame?.('snake')}
                           onClick={() => setInspectTarget('snake')}
                           className="inline-flex items-center justify-center min-h-[34px] sm:min-h-[36px] min-w-[34px] rounded-lg bg-white/12 text-[#F4F1EA] hover:bg-white/20 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#34D399]"
                           aria-label="Voir Snake Nebula"
@@ -876,6 +900,7 @@ export function PlatformHub({
                             type="button"
                             onClick={game.onPlay}
                             onPointerEnter={() => onPrefetchGame?.(game.id)}
+                            onPointerDown={() => onPrefetchGame?.(game.id)}
                             onTouchStart={() => onPrefetchGame?.(game.id)}
                             className={`flex-1 inline-flex items-center justify-center gap-1 min-h-[34px] sm:min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold active:scale-[0.98] transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 ${game.btnClass} ${game.ringClass}`}
                           >
@@ -884,6 +909,7 @@ export function PlatformHub({
                           </button>
                           <button
                             type="button"
+                            onPointerEnter={() => onPrefetchGame?.(game.id)}
                             onClick={() => setInspectTarget(game.id)}
                             className={`inline-flex items-center justify-center min-h-[34px] sm:min-h-[36px] min-w-[34px] rounded-lg bg-white/12 text-[#F4F1EA] hover:bg-white/20 transition-colors focus-visible:outline-none focus-visible:ring-2 ${game.ringClass}`}
                             aria-label={`Voir ${game.title}`}
@@ -906,13 +932,7 @@ export function PlatformHub({
             {/* TAB 4: COMPTE (kept mounted after first visit so switching tabs is instantaneous) */}
             {accountMounted && (
               <div className={activeTab === 'compte' ? '' : 'hidden'}>
-                <Suspense
-                  fallback={
-                    <div className="flex items-center justify-center py-16">
-                      <div className="h-7 w-7 rounded-full border-2 border-white/15 border-t-[#F2B84B] animate-spin" />
-                    </div>
-                  }
-                >
+                <Suspense fallback={null}>
                   <AccountView
                     stats={stats}
                     playerName={playerName}
@@ -920,7 +940,12 @@ export function PlatformHub({
                     cosmosBalance={cosmosBalance}
                     ads={ads}
                     onAdsUpdated={setAds}
-                    onOpenCreateAd={() => setCreateAdOpen(true)}
+                    onOpenCreateAd={() => {
+                      void loadCreateAdModal();
+                      startTransition(() => {
+                        setCreateAdOpen(true);
+                      });
+                    }}
                     onPlayPhare={onPlayPhare}
                     onPlaySurf={onPlaySurf}
                     onPlayBlocks={onPlayBlocks}
@@ -930,7 +955,11 @@ export function PlatformHub({
                     onPlayFlappy={onPlayFlappy}
                     onPlayJump={onPlayJump}
                     activeSubTab={accountSubTab}
-                    onSubTabChange={setAccountSubTab}
+                    onSubTabChange={(next) => {
+                      startTransition(() => {
+                        setAccountSubTab(next);
+                      });
+                    }}
                     userCode={userCode}
                   />
                 </Suspense>
@@ -952,16 +981,9 @@ export function PlatformHub({
               <button
                 key={id}
                 type="button"
-                onPointerEnter={() => {
-                  if (id === 'chat') void loadChatView();
-                  else if (id === 'compte') void loadAccountView();
-                  else if (id === 'jeu') void loadGamePollSection();
-                }}
-                onTouchStart={() => {
-                  if (id === 'chat') void loadChatView();
-                  else if (id === 'compte') void loadAccountView();
-                  else if (id === 'jeu') void loadGamePollSection();
-                }}
+                onPointerEnter={() => prefetchHubTab(id)}
+                onPointerDown={() => prefetchHubTab(id)}
+                onTouchStart={() => prefetchHubTab(id)}
                 onClick={() => handleTabChange(id)}
                 aria-current={isActive ? 'page' : undefined}
                 className={`relative flex flex-col items-center justify-center min-h-[48px] rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F2B84B] ${
@@ -1122,13 +1144,7 @@ export function PlatformHub({
 
       {/* Player Ad Creation Modal */}
       {createAdOpen && (
-        <Suspense
-          fallback={
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#040914]/82 backdrop-blur-sm">
-              <div className="h-8 w-8 rounded-full border-2 border-white/15 border-t-[#F2B84B] animate-spin" />
-            </div>
-          }
-        >
+        <Suspense fallback={null}>
           <CreateAdModal
             open={createAdOpen}
             onClose={() => setCreateAdOpen(false)}

@@ -445,7 +445,7 @@ export function BrickGameView({ onExitToHub }: BrickGameViewProps) {
               </p>
               <p className="flex items-start gap-2.5">
                 <Compass className="w-4 h-4 mt-0.5 text-[#F2B84B] shrink-0" />
-                <span>Attrapez les capsules : <strong className="text-[#7DD3FC]">×3 multi-balles</strong>, <strong className="text-[#6EE7B7]">↔ raquette large</strong>, <strong className="text-[#FDA4AF]">⚡ laser</strong> et <strong className="text-[#FDE047]">+1 vie</strong>. Gains dès 250 pts ou 12 briques !</span>
+                <span>Attrapez les capsules : <strong className="text-[#7DD3FC]">×3 multi-balles</strong>, <strong className="text-[#6EE7B7]">↔ raquette large</strong>, <strong className="text-[#FDA4AF]">⚡ laser</strong> et <strong className="text-[#FDE047]">+1 vie</strong>. Gains dès 220 pts ou 10 briques !</span>
               </p>
             </div>
             <div className="px-5 py-3.5 border-t border-white/10">
@@ -509,7 +509,7 @@ export function BrickGameView({ onExitToHub }: BrickGameViewProps) {
               <div className="rounded-xl bg-[#38BDF8]/10 border border-[#38BDF8]/30 px-3 py-3.5 flex flex-col items-center">
                 <div className="text-[11px] font-medium text-[#BAE6FD]">XP</div>
                 <div className="mt-1 font-mono-tabular text-xl font-bold text-[#7DD3FC]">
-                  +{formatNum(earnedXp)}
+                  +{formatNum(earnedXp)} XP
                 </div>
               </div>
             </div>

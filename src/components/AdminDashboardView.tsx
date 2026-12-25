@@ -133,8 +133,8 @@ export function AdminDashboardView({
   const avgCtr = totalViews > 0 ? Math.round((totalClicks / totalViews) * 1000) / 10 : 0;
   const totalChatMessages = cloudData?.total_chat_messages ?? 0;
 
-  // Weekly prize pool: 2,100 × 2 games + 3,000 general = 7,200 Cosmos
-  const weeklyPrizePool = 7200;
+  // Weekly prize pool: 2,100 × 8 games + 3,000 general = 19,800 Cosmos
+  const weeklyPrizePool = 19800;
 
   const handleToggleCloudAd = async (ad: AdminAdRow) => {
     setBusyId(ad.id);
@@ -360,7 +360,7 @@ export function AdminDashboardView({
               <p className="font-mono-tabular text-2xl font-bold text-[#FAF8F4]">
                 {formatNum(totalRuns)}
               </p>
-              <p className="text-[11px] text-[#8EA5B7]">Le Phare, Marée Vive &amp; Blocs Cosmos</p>
+              <p className="text-[11px] text-[#8EA5B7]">Sur les 8 jeux du catalogue</p>
             </div>
 
             <div className="rounded-2xl border border-white/10 bg-[#081224]/80 p-4 space-y-1">

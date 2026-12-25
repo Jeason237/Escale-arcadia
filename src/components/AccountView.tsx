@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, startTransition, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BarChart3,
@@ -65,6 +65,12 @@ import {
   type ReferralState,
 } from '../game/referralStore';
 import type { SaveStats } from '../game/types';
+import { loadBlocksSave, persistBlocksSave } from '../blocks/types';
+import { loadBrickSave, persistBrickSave } from '../brick/types';
+import { loadCosmos2048Save, persistCosmos2048Save } from '../cosmos2048/types';
+import { loadFlappySave, persistFlappySave } from '../flappy/types';
+import { loadJumpSave, persistJumpSave } from '../jump/types';
+import { loadSnakeSave, persistSnakeSave } from '../snake/types';
 import { loadSurfSave, persistSurfSave } from '../surf/types';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -89,15 +95,27 @@ import { SponsoredCard } from './SponsoredInterstitialModal';
 
 const loadRankingView = () => import('./RankingView');
 const loadAdStatsPanel = () => import('./AdStatsPanel');
-const loadLegalAndSupport = () => import('./LegalAndSupportModals');
+const loadAdminDashboardView = () => import('./AdminDashboardView');
+const loadLegalAndSupportModals = () => import('./LegalAndSupportModals');
 
 const RankingView = lazy(() => loadRankingView().then((m) => ({ default: m.RankingView })));
 const AdStatsPanel = lazy(() => loadAdStatsPanel().then((m) => ({ default: m.AdStatsPanel })));
-const LegalDocModal = lazy(() => loadLegalAndSupport().then((m) => ({ default: m.LegalDocModal })));
-const ReportModal = lazy(() => loadLegalAndSupport().then((m) => ({ default: m.ReportModal })));
 const AdminDashboardView = lazy(() =>
-  import('./AdminDashboardView').then((m) => ({ default: m.AdminDashboardView })),
+  loadAdminDashboardView().then((m) => ({ default: m.AdminDashboardView })),
 );
+const LegalDocModal = lazy(() =>
+  loadLegalAndSupportModals().then((m) => ({ default: m.LegalDocModal })),
+);
+const ReportModal = lazy(() =>
+  loadLegalAndSupportModals().then((m) => ({ default: m.ReportModal })),
+);
+
+function prefetchAccountSubTab(tab: AccountSubTab): void {
+  if (tab === 'classement') void loadRankingView();
+  else if (tab === 'publicites') void loadAdStatsPanel();
+  else if (tab === 'reglages') void loadLegalAndSupportModals();
+  else if (tab === 'admin') void loadAdminDashboardView();
+}
 
 export type AccountSubTab = 'profil' | 'classement' | 'publicites' | 'parrainage' | 'reglages' | 'admin';
 
@@ -160,8 +178,11 @@ export function AccountView({
   const [internalSubTab, setInternalSubTab] = useState<AccountSubTab>(activeSubTab ?? 'profil');
   const subTab = activeSubTab ?? internalSubTab;
   const setSubTab = (next: AccountSubTab) => {
-    setInternalSubTab(next);
-    onSubTabChange?.(next);
+    prefetchAccountSubTab(next);
+    startTransition(() => {
+      setInternalSubTab(next);
+      onSubTabChange?.(next);
+    });
   };
 
   useEffect(() => {
@@ -195,7 +216,6 @@ export function AccountView({
   const [reportOpen, setReportOpen] = useState(false);
 
   useEffect(() => {
-    void loadRankingView();
     const syncReferral = () => setReferral(loadReferralState());
     const syncWhatsApp = () => setSupportWhatsApp(loadLocalSupportWhatsApp());
     window.addEventListener(REFERRAL_EVENT, syncReferral);
@@ -205,6 +225,23 @@ export function AccountView({
       window.removeEventListener(SUPPORT_WHATSAPP_EVENT, syncWhatsApp);
     };
   }, []);
+
+  useEffect(() => {
+    const loaders = [
+      loadRankingView,
+      loadAdStatsPanel,
+      loadLegalAndSupportModals,
+      ...(isAdmin ? [loadAdminDashboardView] : []),
+    ];
+    const timers = loaders.map((loader, idx) =>
+      window.setTimeout(() => {
+        void loader();
+      }, 60 + idx * 80),
+    );
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, [isAdmin]);
 
   const whatsappFetchedRef = useRef(false);
   const referralsFetchedForRef = useRef<string | null>(null);
@@ -373,11 +410,18 @@ export function AccountView({
 
   const handleToggleSound = () => {
     const nextEnabled = !soundEnabled;
+    const muted = !nextEnabled;
     setSoundEnabled(nextEnabled);
     const phare = loadSaveStats();
-    persistSaveStats({ ...phare, muted: !nextEnabled });
+    persistSaveStats({ ...phare, muted });
     const surf = loadSurfSave();
-    persistSurfSave({ ...surf, muted: !nextEnabled });
+    persistSurfSave({ ...surf, muted });
+    persistBlocksSave({ ...loadBlocksSave(), muted });
+    persistCosmos2048Save({ ...loadCosmos2048Save(), muted });
+    persistSnakeSave({ ...loadSnakeSave(), muted });
+    persistBrickSave({ ...loadBrickSave(), muted });
+    persistFlappySave({ ...loadFlappySave(), muted });
+    persistJumpSave({ ...loadJumpSave(), muted });
   };
 
   const handleToggleNotifications = () => {
@@ -464,6 +508,9 @@ export function AccountView({
           {isAdmin && (
             <button
               type="button"
+              onPointerEnter={() => prefetchAccountSubTab('admin')}
+              onPointerDown={() => prefetchAccountSubTab('admin')}
+              onTouchStart={() => prefetchAccountSubTab('admin')}
               onClick={() => setSubTab(subTab === 'admin' ? 'profil' : 'admin')}
               className={`inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F2B84B] ${
                 subTab === 'admin'
@@ -486,6 +533,9 @@ export function AccountView({
               <button
                 key={id}
                 type="button"
+                onPointerEnter={() => prefetchAccountSubTab(id)}
+                onPointerDown={() => prefetchAccountSubTab(id)}
+                onTouchStart={() => prefetchAccountSubTab(id)}
                 onClick={() => {
                   setSubTab(id);
                   if (id !== 'publicites') setSelectedStatsAdId(null);
@@ -742,13 +792,7 @@ export function AccountView({
 
       {/* SUB-TAB 2: CLASSEMENT (Semaine / Mois / Général + Votre rang épinglé) */}
       {subTab === 'classement' && (
-        <Suspense
-          fallback={
-            <div className="flex items-center justify-center py-14">
-              <div className="h-7 w-7 rounded-full border-2 border-white/15 border-t-[#F2B84B] animate-spin" />
-            </div>
-          }
-        >
+        <Suspense fallback={null}>
           <RankingView
             stats={stats}
             playerName={playerName}
@@ -845,7 +889,12 @@ export function AccountView({
                       <article
                         key={ad.id}
                         className="p-4 space-y-2.5 hover:bg-white/[0.02] transition-colors cursor-pointer"
-                        onClick={() => setSelectedStatsAdId(ad.id)}
+                        onClick={() => {
+                          void loadAdStatsPanel();
+                          startTransition(() => {
+                            setSelectedStatsAdId(ad.id);
+                          });
+                        }}
                       >
                         <div className="flex items-start gap-3">
                           <img
@@ -874,7 +923,12 @@ export function AccountView({
                           >
                             <button
                               type="button"
-                              onClick={() => setSelectedStatsAdId(ad.id)}
+                              onClick={() => {
+                                void loadAdStatsPanel();
+                                startTransition(() => {
+                                  setSelectedStatsAdId(ad.id);
+                                });
+                              }}
                               aria-label="Statistiques"
                               className="inline-flex items-center gap-1 h-8 px-2 rounded-lg bg-[#38BDF8]/14 text-[#7DD3FC] text-[11px] font-semibold hover:bg-[#38BDF8]/24"
                             >
@@ -1212,7 +1266,12 @@ export function AccountView({
             </div>
             <button
               type="button"
-              onClick={() => setReportOpen(true)}
+              onClick={() => {
+                void loadLegalAndSupportModals();
+                startTransition(() => {
+                  setReportOpen(true);
+                });
+              }}
               className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg bg-[#FB923C]/16 border border-[#FB923C]/35 text-xs font-semibold text-[#FDBA74] hover:bg-[#FB923C]/26 transition-colors whitespace-nowrap shrink-0"
             >
               <Flag className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1227,7 +1286,12 @@ export function AccountView({
             </div>
             <button
               type="button"
-              onClick={() => setLegalDoc('cgu')}
+              onClick={() => {
+                void loadLegalAndSupportModals();
+                startTransition(() => {
+                  setLegalDoc('cgu');
+                });
+              }}
               className="inline-flex items-center min-h-[36px] px-3 rounded-lg bg-white/[0.06] text-xs font-medium text-[#CBD6DE] hover:text-[#FAF8F4] hover:bg-white/14 transition-colors whitespace-nowrap shrink-0"
             >
               Lire
@@ -1241,7 +1305,12 @@ export function AccountView({
             </div>
             <button
               type="button"
-              onClick={() => setLegalDoc('privacy')}
+              onClick={() => {
+                void loadLegalAndSupportModals();
+                startTransition(() => {
+                  setLegalDoc('privacy');
+                });
+              }}
               className="inline-flex items-center min-h-[36px] px-3 rounded-lg bg-white/[0.06] text-xs font-medium text-[#CBD6DE] hover:text-[#FAF8F4] hover:bg-white/14 transition-colors whitespace-nowrap shrink-0"
             >
               Lire
@@ -1282,13 +1351,7 @@ export function AccountView({
 
       {/* SUB-TAB 6: ESPACE ADMIN (Strictly gated by verified owner email / is_admin flag) */}
       {subTab === 'admin' && isAdmin && (
-        <Suspense
-          fallback={
-            <div className="flex items-center justify-center py-14">
-              <div className="h-7 w-7 rounded-full border-2 border-white/15 border-t-[#F2B84B] animate-spin" />
-            </div>
-          }
-        >
+        <Suspense fallback={null}>
           <AdminDashboardView
             ads={ads}
             onAdsUpdated={onAdsUpdated}
@@ -1312,13 +1375,7 @@ export function AccountView({
               className="my-auto w-full max-w-lg"
               onClick={(e) => e.stopPropagation()}
             >
-              <Suspense
-                fallback={
-                  <div className="flex items-center justify-center py-12">
-                    <div className="h-7 w-7 rounded-full border-2 border-white/15 border-t-[#F2B84B] animate-spin" />
-                  </div>
-                }
-              >
+              <Suspense fallback={null}>
                 <AdStatsPanel
                   ad={selectedStatsAd}
                   onClose={() => setSelectedStatsAdId(null)}
