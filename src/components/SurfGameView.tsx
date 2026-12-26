@@ -80,15 +80,15 @@ export function SurfGameView({ onExitToHub }: SurfGameViewProps) {
       const qualified = snapshot.distance >= 180 || snapshot.coins >= 4;
       const earned = !qualified
         ? 0
-        : Math.floor(((snapshot.coins * 95 + snapshot.distance) * 1.5) / 1100);
+        : Math.floor((snapshot.coins * 80 + snapshot.distance) / 1900);
       if (earned > 0) {
         addCosmos(earned);
       }
       const rawXp =
-        (Math.floor(snapshot.distance / 360) +
-          Math.floor(snapshot.coins * 0.25) +
-          Math.floor(snapshot.obstaclesDestroyed * 0.75)) *
-        3;
+        (Math.floor(snapshot.distance / 520) +
+          Math.floor(snapshot.coins * 0.18) +
+          Math.floor(snapshot.obstaclesDestroyed * 0.5)) *
+        2;
       const xpGain = snapshot.distance < 180 ? 0 : Math.max(6, rawXp);
       awardXp('surf', xpGain);
 

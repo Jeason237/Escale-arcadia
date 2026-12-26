@@ -292,18 +292,18 @@ function AppContent() {
         snapshot.rescuedTotal < 3 && nightsCompleted === 0
           ? 0
           : Math.floor(
-              ((snapshot.rescuedTotal + nightsCompleted * 3 + snapshot.bossesDefeated * 7) * 15) /
-                45,
+              (snapshot.rescuedTotal + nightsCompleted * 2.5 + snapshot.bossesDefeated * 5) /
+                4.6,
             );
       if (earned > 0) {
         addCosmos(earned);
       }
       const rawXp =
-        (Math.floor(snapshot.rescuedTotal * 0.85) +
-          nightsCompleted * 4 +
-          snapshot.bossesDefeated * 9 +
-          Math.min(20, Math.floor(snapshot.score / 850))) *
-        4;
+        (Math.floor(snapshot.rescuedTotal * 0.75) +
+          nightsCompleted * 3 +
+          snapshot.bossesDefeated * 6 +
+          Math.min(16, Math.floor(snapshot.score / 950))) *
+        2;
       const xpGain =
         snapshot.rescuedTotal === 0 && snapshot.brumesCleared === 0
           ? 0

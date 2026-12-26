@@ -149,7 +149,7 @@ export function hasValidMoves(tiles: TileEntity[]): boolean {
   return false;
 }
 
-/** Generous reward formula balanced for 2048's slower strategic pace */
+/** Balanced reward formula for 2048 (~90–150 Cosmos/h, ~900–1 200 XP/h) */
 export function compute2048Rewards(params: {
   score: number;
   maxTile: number;
@@ -160,20 +160,18 @@ export function compute2048Rewards(params: {
 
   const tierBonus =
     params.maxTile >= 2048
-      ? 30
+      ? 2
       : params.maxTile >= 1024
-        ? 20
-        : params.maxTile >= 512
-          ? 10
-          : 0;
-  const rawCosmos = Math.floor((params.score + params.maxTile * 4 + params.moves * 4) / 450);
-  const cosmos = Math.floor((rawCosmos + tierBonus) / 1.5);
+        ? 1
+        : 0;
+  const scorePart = Math.floor(Math.sqrt(Math.max(0, params.score)) * 32);
+  const cosmos = Math.floor((scorePart + params.moves * 10) / 650) + tierBonus;
 
   const rawXp =
-    (Math.floor(params.score / 260) +
-      Math.floor(Math.log2(Math.max(2, params.maxTile)) * 1.8) +
-      Math.floor(params.moves / 22)) *
-    3;
-  const xp = Math.max(9, Math.floor(rawXp / 1.5));
+    (Math.floor(Math.sqrt(Math.max(0, params.score)) * 0.28) +
+      Math.floor(Math.log2(Math.max(2, params.maxTile)) * 1.1) +
+      Math.floor(params.moves / 28)) *
+    2;
+  const xp = Math.max(6, rawXp);
   return { cosmos, xp };
 }

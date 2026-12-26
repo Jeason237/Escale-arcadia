@@ -57,7 +57,7 @@ const BRICK_PALETTE = [
   { color: '#A78BFA', glow: 'rgba(167,139,250,0.45)' },
 ];
 
-/** Reward formula normalized with Le Phare, Marée Vive, and Blocs Cosmos */
+/** Reward formula normalized with the platform economy (~80–130 Cosmos/h, ~1 000–1 300 XP/h) */
 export function computeBrickRewards(params: {
   score: number;
   wave: number;
@@ -70,9 +70,9 @@ export function computeBrickRewards(params: {
   );
   const rawXp =
     (Math.floor(params.score / 550) +
-      Math.floor(params.bricksBroken * 0.35) +
-      waveBonus * 4) *
-    3;
+      Math.floor(params.bricksBroken * 0.28) +
+      waveBonus * 3) *
+    2;
   const xp = Math.max(6, rawXp);
   return { cosmos, xp };
 }

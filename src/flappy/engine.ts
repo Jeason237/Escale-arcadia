@@ -30,15 +30,15 @@ interface BgStar {
   alpha: number;
 }
 
-/** Reward formula normalized with Le Phare, Marée Vive, and Blocs Cosmos */
+/** Reward formula normalized with the platform economy (~90–150 Cosmos/h, ~1 000–1 450 XP/h) */
 export function computeFlappyRewards(params: {
   gates: number;
   stars: number;
 }): { cosmos: number; xp: number } {
   if (params.gates < 4 && params.stars < 3) return { cosmos: 0, xp: 0 };
-  const cosmos = Math.floor(((params.gates * 110 + params.stars * 85) * 1.5) / 1100);
+  const cosmos = Math.floor((params.gates * 110 + params.stars * 85) / 2300);
   const rawXp =
-    (Math.floor(params.gates * 0.45) + Math.floor(params.stars * 0.35)) * 3;
+    (Math.floor(params.gates * 0.24) + Math.floor(params.stars * 0.18)) * 2;
   const xp = Math.max(6, rawXp);
   return { cosmos, xp };
 }
