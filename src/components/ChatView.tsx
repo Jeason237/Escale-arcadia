@@ -1,11 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowDown, MessageCircle, Send } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowDown, Ban, ExternalLink, MessageCircle, Send } from 'lucide-react';
+import {
+  AD_BUTTON_META,
+  getActiveAdsPool,
+  recordAdClick,
+  recordAdView,
+  setSharedCloudAdsPool,
+  type PromotedAd,
+} from '../ads/adStore';
 import { useAuth } from '../contexts/AuthContext';
 import { getProfileAvatarById, type ProfileAvatarId } from '../game/profileAvatars';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { fetchActiveCloudAds } from '../lib/supabaseService';
+import { PlayerProfileModal, type NetworkPlayerSeed } from './PlayerProfileModal';
 
 export interface GroupChatMessage {
   id: string;
+  userId?: string;
   clientMsgId?: string;
   authorName: string;
   authorCode: string;
@@ -99,7 +110,7 @@ function mergeUniqueMessages(
 }
 
 export function ChatView({ playerName, userCode, avatarId, isActive = true, onOpenAuth }: ChatViewProps) {
-  const { user } = useAuth();
+  const { user, profile, isAdmin } = useAuth();
   const initialCachedRef = useRef<GroupChatMessage[]>(loadCachedMessages());
   const [messages, setMessages] = useState<GroupChatMessage[]>(initialCachedRef.current);
   const [hasSynced, setHasSynced] = useState<boolean>(initialCachedRef.current.length > 0);
@@ -109,6 +120,8 @@ export function ChatView({ playerName, userCode, avatarId, isActive = true, onOp
   const [draft, setDraft] = useState<string>('');
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [showJumpButton, setShowJumpButton] = useState<boolean>(false);
+  const [activeAds, setActiveAds] = useState<PromotedAd[]>(() => getActiveAdsPool());
+  const [selectedPlayer, setSelectedPlayer] = useState<NetworkPlayerSeed | null>(null);
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -116,6 +129,40 @@ export function ChatView({ playerName, userCode, avatarId, isActive = true, onOp
   const isNearBottomRef = useRef<boolean>(true);
   const reconnectAttemptRef = useRef<number>(0);
   const errorTimerRef = useRef<number | null>(null);
+  const recordedAdSlotsRef = useRef<Set<string>>(new Set());
+
+  const isChatBanned = Boolean(profile?.is_chat_banned && !isAdmin);
+
+  useEffect(() => {
+    if (!isActive) return;
+    setActiveAds(getActiveAdsPool());
+    if (isSupabaseConfigured) {
+      let cancelled = false;
+      void fetchActiveCloudAds().then((pool) => {
+        if (cancelled) return;
+        setSharedCloudAdsPool(pool);
+        setActiveAds(getActiveAdsPool());
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [isActive]);
+
+  // Record one view per 10-message sponsored slot rendered for non-admin viewers
+  useEffect(() => {
+    if (!isActive || isAdmin || activeAds.length === 0) return;
+    const totalSlots = Math.floor(messages.length / 10);
+    for (let slot = 0; slot < totalSlots; slot++) {
+      const ad = activeAds[slot % activeAds.length];
+      if (!ad) continue;
+      const key = `${slot}:${ad.id}`;
+      if (!recordedAdSlotsRef.current.has(key)) {
+        recordedAdSlotsRef.current.add(key);
+        recordAdView(ad.id);
+      }
+    }
+  }, [messages.length, activeAds, isActive, isAdmin]);
 
   const showError = useCallback((msg: string) => {
     setErrorBanner(msg);
@@ -162,6 +209,7 @@ export function ChatView({ playerName, userCode, avatarId, isActive = true, onOp
 
     const mapRow = (row: {
       id: string;
+      user_id?: string | null;
       author_name: string;
       author_code: string;
       author_avatar?: string | null;
@@ -169,16 +217,17 @@ export function ChatView({ playerName, userCode, avatarId, isActive = true, onOp
       created_at: string;
     }): GroupChatMessage => ({
       id: row.id,
+      userId: row.user_id ?? undefined,
       authorName: row.author_name,
       authorCode: row.author_code,
-      authorAvatar: row.author_avatar ?? 'astronaut',
+      authorAvatar: row.author_avatar ?? 'origin',
       text: row.text,
       createdAt: new Date(row.created_at).getTime() || Date.now(),
     });
 
     sb
       .from('chat_messages')
-      .select('id, author_name, author_code, author_avatar, text, created_at')
+      .select('id, user_id, author_name, author_code, author_avatar, text, created_at')
       .order('created_at', { ascending: false })
       .limit(MAX_LOCAL_HISTORY)
       .then(({ data }) => {
@@ -199,6 +248,7 @@ export function ChatView({ playerName, userCode, avatarId, isActive = true, onOp
         (payload) => {
           const row = payload.new as {
             id: string;
+            user_id?: string | null;
             author_name: string;
             author_code: string;
             author_avatar?: string | null;
@@ -388,6 +438,10 @@ export function ChatView({ playerName, userCode, avatarId, isActive = true, onOp
   };
 
   const handleSend = async () => {
+    if (isChatBanned) {
+      showError('Votre compte est suspendu du chat.');
+      return;
+    }
     const trimmed = draft.trim();
     if (!trimmed) return;
 
@@ -404,7 +458,11 @@ export function ChatView({ playerName, userCode, avatarId, isActive = true, onOp
         text: trimmed.slice(0, MAX_MESSAGE_LENGTH),
       });
       if (error) {
-        showError('Impossible d’envoyer le message pour le moment.');
+        showError(
+          error.message.toLowerCase().includes('row-level security')
+            ? 'Envoi bloqué : votre compte est suspendu du chat.'
+            : 'Impossible d’envoyer le message pour le moment.',
+        );
         return;
       }
       setDraft('');
@@ -501,57 +559,128 @@ export function ChatView({ playerName, userCode, avatarId, isActive = true, onOp
               </div>
             )
           ) : (
-            messages.map((msg) => {
+            messages.map((msg, idx) => {
               const isOwn = msg.authorCode === userCode;
-              const avatar = getProfileAvatarById(isOwn ? avatarId : msg.authorAvatar ?? 'astronaut');
+              const avatar = getProfileAvatarById(isOwn ? avatarId : msg.authorAvatar ?? 'origin');
+              const openAuthorProfile = () =>
+                setSelectedPlayer({
+                  userId: msg.userId ?? (isOwn ? user?.id : undefined),
+                  userCode: msg.authorCode,
+                  displayName: msg.authorName,
+                  avatarId: isOwn ? avatarId : msg.authorAvatar ?? 'origin',
+                });
+
+              const showAutoAd =
+                !isAdmin && activeAds.length > 0 && (idx + 1) % 10 === 0;
+              const adSlotIdx = Math.floor(idx / 10);
+              const autoAd = showAutoAd
+                ? activeAds[adSlotIdx % activeAds.length] ?? activeAds[0]
+                : null;
+
               return (
-                <div
-                  key={msg.id}
-                  className={`flex items-end gap-2 ${isOwn ? 'justify-end' : 'justify-start'}`}
-                >
-                  {!isOwn && (
-                    <img
-                      src={avatar.src}
-                      alt=""
-                      referrerPolicy="no-referrer"
-                      className="h-7 w-7 shrink-0 rounded-lg object-cover border border-white/12 mb-0.5"
-                    />
-                  )}
+                <Fragment key={msg.id}>
                   <div
-                    className={`max-w-[82%] sm:max-w-[72%] rounded-2xl border px-3.5 py-2.5 ${
-                      isOwn
-                        ? 'bg-[#F2B84B]/16 border-[#F2B84B]/35 text-[#FAF8F4] rounded-br-md'
-                        : 'bg-[#081224]/92 border-white/10 text-[#E2E8F0] rounded-bl-md'
-                    }`}
+                    className={`flex items-end gap-2 ${isOwn ? 'justify-end' : 'justify-start'}`}
                   >
-                    <div className="flex items-baseline gap-2 text-[11px] leading-none">
-                      <span
-                        className={`font-semibold truncate max-w-[140px] ${
-                          isOwn ? 'text-[#F2B84B]' : 'text-[#7DD3FC]'
-                        }`}
+                    {!isOwn && (
+                      <button
+                        type="button"
+                        onClick={openAuthorProfile}
+                        aria-label={`Voir le profil de ${msg.authorName}`}
+                        className="shrink-0 mb-0.5 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#7DD3FC]"
                       >
-                        {isOwn ? `${msg.authorName} (vous)` : msg.authorName}
-                      </span>
-                      <span className="font-mono-tabular text-[10px] text-[#7E95A8] shrink-0">
-                        {msg.authorCode}
-                      </span>
-                      <span className="font-mono-tabular text-[10px] text-[#7E95A8] ml-auto shrink-0">
-                        {formatTime(msg.createdAt)}
-                      </span>
+                        <img
+                          src={avatar.src}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="h-7 w-7 rounded-lg object-cover border border-white/12 hover:border-[#7DD3FC]/70 transition-colors"
+                        />
+                      </button>
+                    )}
+                    <div
+                      className={`max-w-[82%] sm:max-w-[72%] rounded-2xl border px-3.5 py-2.5 ${
+                        isOwn
+                          ? 'bg-[#F2B84B]/16 border-[#F2B84B]/35 text-[#FAF8F4] rounded-br-md'
+                          : 'bg-[#081224]/92 border-white/10 text-[#E2E8F0] rounded-bl-md'
+                      }`}
+                    >
+                      <div className="flex items-baseline gap-2 text-[11px] leading-none">
+                        <button
+                          type="button"
+                          onClick={openAuthorProfile}
+                          className={`font-semibold truncate max-w-[140px] hover:underline text-left ${
+                            isOwn ? 'text-[#F2B84B]' : 'text-[#7DD3FC]'
+                          }`}
+                        >
+                          {isOwn ? `${msg.authorName} (vous)` : msg.authorName}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={openAuthorProfile}
+                          className="font-mono-tabular text-[10px] text-[#7E95A8] hover:text-[#CBD6DE] shrink-0"
+                        >
+                          {msg.authorCode}
+                        </button>
+                        <span className="font-mono-tabular text-[10px] text-[#7E95A8] ml-auto shrink-0">
+                          {formatTime(msg.createdAt)}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-[13px] sm:text-sm leading-relaxed break-words whitespace-pre-wrap select-text">
+                        {msg.text}
+                      </p>
                     </div>
-                    <p className="mt-1.5 text-[13px] sm:text-sm leading-relaxed break-words whitespace-pre-wrap select-text">
-                      {msg.text}
-                    </p>
+                    {isOwn && (
+                      <button
+                        type="button"
+                        onClick={openAuthorProfile}
+                        aria-label="Voir votre profil réseau"
+                        className="shrink-0 mb-0.5 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#F2B84B]"
+                      >
+                        <img
+                          src={avatar.src}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="h-7 w-7 rounded-lg object-cover border border-[#F2B84B]/45 hover:border-[#F2B84B] transition-colors"
+                        />
+                      </button>
+                    )}
                   </div>
-                  {isOwn && (
-                    <img
-                      src={avatar.src}
-                      alt=""
-                      referrerPolicy="no-referrer"
-                      className="h-7 w-7 shrink-0 rounded-lg object-cover border border-[#F2B84B]/45 mb-0.5"
-                    />
+
+                  {/* Automatic sponsored ad inserted every 10 messages — CTA button only */}
+                  {autoAd && (
+                    <aside
+                      aria-label="Annonce sponsorisée"
+                      className="my-2 rounded-2xl border border-[#F2B84B]/30 bg-gradient-to-br from-[#0E1E36]/95 to-[#071121]/98 p-3.5 shadow-md shadow-black/35 space-y-2.5"
+                    >
+                      <div className="flex items-start gap-3">
+                        <img
+                          src={autoAd.imageDataUrl}
+                          alt={autoAd.description.slice(0, 60)}
+                          referrerPolicy="no-referrer"
+                          className="h-14 w-14 shrink-0 rounded-xl object-cover border border-white/12 bg-[#040B16]"
+                        />
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <span className="inline-block text-[10px] font-bold uppercase tracking-wider text-[#F2B84B]">
+                            Sponsorisé
+                          </span>
+                          <p className="text-xs text-[#E2E8F0] leading-snug line-clamp-2 break-words">
+                            {autoAd.description}
+                          </p>
+                        </div>
+                      </div>
+                      <a
+                        href={autoAd.targetUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => recordAdClick(autoAd.id)}
+                        className="w-full inline-flex items-center justify-center gap-2 min-h-[38px] px-4 rounded-xl bg-[#F2B84B] text-[#0A1826] text-xs font-bold hover:bg-[#F7C766] transition-colors"
+                      >
+                        <span>{AD_BUTTON_META[autoAd.buttonType].ctaText}</span>
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      </a>
+                    </aside>
                   )}
-                </div>
+                </Fragment>
               );
             })
           )}
@@ -582,6 +711,11 @@ export function ChatView({ playerName, userCode, avatarId, isActive = true, onOp
           >
             Connexion
           </button>
+        </div>
+      ) : isChatBanned ? (
+        <div className="mt-2.5 shrink-0 rounded-2xl border border-[#FB7185]/40 bg-[#FB7185]/12 p-3 flex items-center gap-2.5 text-xs text-[#FDA4AF]">
+          <Ban className="w-4 h-4 shrink-0 text-[#FB7185]" aria-hidden="true" />
+          <span>Votre compte a été suspendu du chat par un administrateur.</span>
         </div>
       ) : (
         <form
@@ -621,6 +755,11 @@ export function ChatView({ playerName, userCode, avatarId, isActive = true, onOp
           </div>
         </form>
       )}
+
+      <PlayerProfileModal
+        player={selectedPlayer}
+        onClose={() => setSelectedPlayer(null)}
+      />
     </div>
   );
 }

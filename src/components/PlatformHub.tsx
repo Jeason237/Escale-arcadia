@@ -59,19 +59,17 @@ import { loadFlappySave } from '../flappy/types';
 import { loadJumpSave } from '../jump/types';
 import { loadSnakeSave } from '../snake/types';
 import { loadSurfSave } from '../surf/types';
-import type { AccountSubTab } from './AccountView';
+import { AccountView, type AccountSubTab } from './AccountView';
 import { AccueilView } from './AccueilView';
 import { CosmicBackdrop } from './CosmicBackdrop';
 import { CosmosCoin } from './CosmosCoin';
 import { OfflineIndicator } from './OfflineIndicator';
 
-const loadAccountView = () => import('./AccountView');
 const loadChatView = () => import('./ChatView');
 const loadGamePollSection = () => import('./GamePollSection');
 const loadNotificationsModal = () => import('./NotificationsModal');
 const loadCreateAdModal = () => import('./CreateAdModal');
 
-const AccountView = lazy(() => loadAccountView().then((m) => ({ default: m.AccountView })));
 const ChatView = lazy(() => loadChatView().then((m) => ({ default: m.ChatView })));
 const GamePollSection = lazy(() => loadGamePollSection().then((m) => ({ default: m.GamePollSection })));
 const NotificationsModal = lazy(() =>
@@ -81,7 +79,6 @@ const CreateAdModal = lazy(() => loadCreateAdModal().then((m) => ({ default: m.C
 
 function prefetchHubTab(tab: HubTab): void {
   if (tab === 'chat') void loadChatView();
-  else if (tab === 'compte') void loadAccountView();
   else if (tab === 'jeu') void loadGamePollSection();
 }
 
@@ -209,32 +206,22 @@ export function PlatformHub({
   }, [configured, user, refreshProfile]);
 
   useEffect(() => {
-    const loaders = [
-      loadChatView,
-      loadAccountView,
-      loadGamePollSection,
-      loadNotificationsModal,
-      loadCreateAdModal,
-    ];
-    const timers = loaders.map((loader, idx) =>
-      window.setTimeout(() => {
-        void loader();
-      }, 60 + idx * 80),
-    );
+    const timer = window.setTimeout(() => {
+      void loadChatView();
+      void loadGamePollSection();
+      void loadNotificationsModal();
+      void loadCreateAdModal();
+    }, 20);
     return () => {
-      timers.forEach((id) => window.clearTimeout(id));
+      window.clearTimeout(timer);
     };
   }, []);
 
   useEffect(() => {
     if (activeTab === 'chat') {
-      startTransition(() => {
-        setChatMounted(true);
-      });
+      setChatMounted(true);
     } else if (activeTab === 'compte') {
-      startTransition(() => {
-        setAccountMounted(true);
-      });
+      setAccountMounted(true);
     }
   }, [activeTab]);
 
@@ -314,12 +301,10 @@ export function PlatformHub({
 
   const handleTabChange = (nextTab: HubTab, targetSubTab?: AccountSubTab) => {
     prefetchHubTab(nextTab);
-    startTransition(() => {
-      if (targetSubTab) {
-        setAccountSubTab(targetSubTab);
-      }
-      onTabChange(nextTab);
-    });
+    if (targetSubTab) {
+      setAccountSubTab(targetSubTab);
+    }
+    onTabChange(nextTab);
     if (nextTab === 'compte' || nextTab === 'accueil') {
       const now = Date.now();
       if (now - lastCloudSyncRef.current < 15000) return;
@@ -932,37 +917,32 @@ export function PlatformHub({
             {/* TAB 4: COMPTE (kept mounted after first visit so switching tabs is instantaneous) */}
             {accountMounted && (
               <div className={activeTab === 'compte' ? '' : 'hidden'}>
-                <Suspense fallback={null}>
-                  <AccountView
-                    stats={stats}
-                    playerName={playerName}
-                    onSavePlayerName={handleSavePlayerName}
-                    cosmosBalance={cosmosBalance}
-                    ads={ads}
-                    onAdsUpdated={setAds}
-                    onOpenCreateAd={() => {
-                      void loadCreateAdModal();
-                      startTransition(() => {
-                        setCreateAdOpen(true);
-                      });
-                    }}
-                    onPlayPhare={onPlayPhare}
-                    onPlaySurf={onPlaySurf}
-                    onPlayBlocks={onPlayBlocks}
-                    onPlayCosmos2048={onPlayCosmos2048}
-                    onPlaySnake={onPlaySnake}
-                    onPlayBrick={onPlayBrick}
-                    onPlayFlappy={onPlayFlappy}
-                    onPlayJump={onPlayJump}
-                    activeSubTab={accountSubTab}
-                    onSubTabChange={(next) => {
-                      startTransition(() => {
-                        setAccountSubTab(next);
-                      });
-                    }}
-                    userCode={userCode}
-                  />
-                </Suspense>
+                <AccountView
+                  stats={stats}
+                  playerName={playerName}
+                  onSavePlayerName={handleSavePlayerName}
+                  cosmosBalance={cosmosBalance}
+                  onCosmosChanged={setCosmosBalance}
+                  ads={ads}
+                  onAdsUpdated={setAds}
+                  onOpenCreateAd={() => {
+                    void loadCreateAdModal();
+                    startTransition(() => {
+                      setCreateAdOpen(true);
+                    });
+                  }}
+                  onPlayPhare={onPlayPhare}
+                  onPlaySurf={onPlaySurf}
+                  onPlayBlocks={onPlayBlocks}
+                  onPlayCosmos2048={onPlayCosmos2048}
+                  onPlaySnake={onPlaySnake}
+                  onPlayBrick={onPlayBrick}
+                  onPlayFlappy={onPlayFlappy}
+                  onPlayJump={onPlayJump}
+                  activeSubTab={accountSubTab}
+                  onSubTabChange={setAccountSubTab}
+                  userCode={userCode}
+                />
               </div>
             )}
           </div>

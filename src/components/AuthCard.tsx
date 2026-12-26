@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
-import { Eye, EyeOff, Loader2, LogIn, Mail, Shuffle, User, UserPlus } from 'lucide-react';
+import { Eye, EyeOff, Loader2, LogIn, Mail, Sparkles, User, UserPlus } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { isValidReferralCode, normalizeReferralCode } from '../game/referralStore';
-import { getRandomAvatarId } from '../game/profileAvatars';
+import { DEFAULT_AVATAR_ID } from '../game/profileAvatars';
 import { getPendingReferralCode, savePendingReferralCode } from '../lib/supabaseService';
 
 interface AuthCardProps {
@@ -57,7 +57,7 @@ export function AuthCard({ compact = false }: AuthCardProps) {
         email: cleanEmail,
         password,
         username: cleanName,
-        avatarId: getRandomAvatarId(),
+        avatarId: DEFAULT_AVATAR_ID,
         pendingRefCode: cleanedRef || undefined,
       });
       if (error) {
@@ -240,8 +240,8 @@ export function AuthCard({ compact = false }: AuthCardProps) {
             </div>
 
             <p className="inline-flex items-center gap-1.5 text-[11px] text-[#9BB0BE]">
-              <Shuffle className="w-3.5 h-3.5 text-[#7DD3FC] shrink-0" aria-hidden="true" />
-              <span>Un avatar aléatoire vous est attribué à la création (modifiable dans Profil).</span>
+              <Sparkles className="w-3.5 h-3.5 text-[#7DD3FC] shrink-0" aria-hidden="true" />
+              <span>Vous démarrez avec le profil original Phare Originel (d’autres à débloquer dans Skins).</span>
             </p>
           </>
         )}

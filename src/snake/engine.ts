@@ -57,10 +57,7 @@ export function computeSnakeRewards(params: {
   const qualified = params.score >= 120 || params.starsCollected >= 3;
   if (!qualified) return { cosmos: 0, xp: 0 };
 
-  const cosmos = Math.max(
-    1,
-    Math.floor((params.score + params.starsCollected * 85) / (850 * 1.5)),
-  );
+  const cosmos = Math.floor((params.score + params.starsCollected * 85) / (425 * 1.5));
   const rawXp =
     (Math.floor(params.score / 150) + Math.floor(params.starsCollected * 0.9)) * 3;
   const xp = Math.max(8, Math.floor(rawXp / 1.5));

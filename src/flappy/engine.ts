@@ -36,7 +36,7 @@ export function computeFlappyRewards(params: {
   stars: number;
 }): { cosmos: number; xp: number } {
   if (params.gates < 4 && params.stars < 3) return { cosmos: 0, xp: 0 };
-  const cosmos = Math.floor(((params.gates * 110 + params.stars * 85) * 1.5) / 2200);
+  const cosmos = Math.floor(((params.gates * 110 + params.stars * 85) * 1.5) / 1100);
   const rawXp =
     (Math.floor(params.gates * 0.45) + Math.floor(params.stars * 0.35)) * 3;
   const xp = Math.max(6, rawXp);

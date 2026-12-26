@@ -70,7 +70,7 @@ export function computeJumpRewards(params: {
   stars: number;
 }): { cosmos: number; xp: number } {
   if (params.altitude < 200 && params.stars < 4) return { cosmos: 0, xp: 0 };
-  const cosmos = Math.floor(((params.altitude + params.stars * 80) * 1.5) / 2600);
+  const cosmos = Math.floor(((params.altitude + params.stars * 80) * 1.5) / 1300);
   const rawXp =
     (Math.floor(params.altitude / 380) + Math.floor(params.stars * 0.4)) * 3;
   const xp = Math.max(6, rawXp);

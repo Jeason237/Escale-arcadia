@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Activity,
+  Ban,
   BarChart3,
   Check,
   CheckCircle2,
   Eye,
   Flag,
+  Gamepad2,
   Infinity as InfinityIcon,
   Megaphone,
   MessageCircle,
@@ -13,10 +16,14 @@ import {
   Pause,
   Play,
   RefreshCw,
+  Search,
   ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
   Trash2,
   Trophy,
   Users,
+  X,
 } from 'lucide-react';
 import {
   AD_BUTTON_META,
@@ -27,18 +34,25 @@ import {
   setSharedCloudAdsPool,
   type PromotedAd,
 } from '../ads/adStore';
+import { getProfileAvatarById } from '../game/profileAvatars';
 import { getPlayerLevelInfo, loadXpState } from '../game/xpStore';
 import {
+  adminAdjustPlayerCosmos,
+  adminAdjustPlayerXp,
   adminDeleteAd,
   adminDeleteChatMessage,
+  adminDeletePlayerMessages,
   adminDeleteReport,
   adminSaveSupportWhatsApp,
   adminSetAdStatus,
+  adminSetPlayerChatBan,
+  adminUpdatePlayerName,
   adminUpdateReportStatus,
   fetchActiveCloudAds,
   fetchAdminDashboardData,
   type AdminAdRow,
   type AdminDashboardData,
+  type AdminPlayerRow,
   type AdminReportRow,
 } from '../lib/supabaseService';
 import {
@@ -52,10 +66,13 @@ import {
   updateLocalReportStatus,
   type LocalReport,
 } from '../lib/supportStore';
+import { getCosmeticSkinById } from '../skins/skinStore';
 import { useAuth } from '../contexts/AuthContext';
 import { CosmosCoin } from './CosmosCoin';
+import { PlayerProfileModal, type NetworkPlayerSeed } from './PlayerProfileModal';
 
 type AdminSectionTab = 'apercu' | 'pubs' | 'signalements' | 'joueurs' | 'chat';
+type PlayerSortMode = 'recent' | 'cosmos' | 'xp' | 'banned';
 
 interface AdminDashboardViewProps {
   ads: PromotedAd[];
@@ -63,6 +80,17 @@ interface AdminDashboardViewProps {
   onOpenCreateAd: () => void;
   totalGamesPlayedLocal: number;
 }
+
+const GAME_LABELS: Record<string, string> = {
+  phare: 'Le Phare',
+  surf: 'Marée Vive',
+  blocks: 'Blocs Cosmos',
+  cosmos2048: '2048 Cosmos',
+  snake: 'Snake Nebula',
+  brick: 'Casse-Briques',
+  flappy: 'Vol Stellaire',
+  jump: 'Jump Cosmos',
+};
 
 function formatNum(value: number): string {
   return value.toLocaleString('fr-FR');
@@ -85,7 +113,7 @@ export function AdminDashboardView({
   onOpenCreateAd,
   totalGamesPlayedLocal,
 }: AdminDashboardViewProps) {
-  const { configured, user } = useAuth();
+  const { configured, user, refreshProfile } = useAuth();
   const [section, setSection] = useState<AdminSectionTab>('apercu');
   const [cloudData, setCloudData] = useState<AdminDashboardData | null>(null);
   const [localReports, setLocalReports] = useState<LocalReport[]>(() => loadLocalReports());
@@ -95,6 +123,18 @@ export function AdminDashboardView({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Player controls & search
+  const [playerQuery, setPlayerQuery] = useState('');
+  const [playerSort, setPlayerSort] = useState<PlayerSortMode>('recent');
+  const [inspectPlayer, setInspectPlayer] = useState<NetworkPlayerSeed | null>(null);
+  const [managedPlayerId, setManagedPlayerId] = useState<string | null>(null);
+  const [cosmosInput, setCosmosInput] = useState('');
+  const [totalXpInput, setTotalXpInput] = useState('');
+  const [weeklyXpInput, setWeeklyXpInput] = useState('');
+  const [renameInput, setRenameInput] = useState('');
+  const [controlBusy, setControlBusy] = useState(false);
+  const [controlFeedback, setControlFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const loadDashboard = useCallback(async () => {
     setLocalReports(loadLocalReports());
@@ -118,23 +158,81 @@ export function AdminDashboardView({
     void loadDashboard();
   }, [loadDashboard]);
 
+  const managedPlayer: AdminPlayerRow | null = useMemo(() => {
+    if (!managedPlayerId || !cloudData?.recent_players) return null;
+    return cloudData.recent_players.find((p) => p.id === managedPlayerId) ?? null;
+  }, [managedPlayerId, cloudData]);
+
+  const openManagePlayer = (player: AdminPlayerRow) => {
+    setManagedPlayerId(player.id);
+    setCosmosInput(String(player.cosmos_balance));
+    setTotalXpInput(String(player.total_xp));
+    setWeeklyXpInput(String(player.weekly_xp));
+    setRenameInput(player.display_name);
+    setControlFeedback(null);
+  };
+
+  useEffect(() => {
+    if (!managedPlayerId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setManagedPlayerId(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [managedPlayerId]);
+
   const xp = loadXpState();
   const localViews = ads.reduce((acc, a) => acc + a.views, 0);
   const localClicks = ads.reduce((acc, a) => acc + a.clicks, 0);
   const localActiveAds = ads.filter((a) => getAdStatus(a) === 'active').length;
+  const localBudget = ads.reduce((acc, a) => acc + (a.budgetCosmos || 0), 0);
 
   const totalUsers = cloudData?.total_users ?? 1;
   const activeWeekUsers = cloudData?.active_week_users ?? (xp.gamesPlayedThisWeek > 0 ? 1 : 0);
   const totalRuns = cloudData?.total_runs ?? Math.max(totalGamesPlayedLocal, xp.gamesPlayedTotal);
+  const todayRuns = cloudData?.today_runs ?? 0;
   const totalAds = cloudData?.total_ads ?? ads.length;
   const activeAds = cloudData?.active_ads ?? localActiveAds;
+  const totalAdBudget = cloudData?.total_ad_budget_cosmos ?? localBudget;
   const totalViews = cloudData?.total_ad_views ?? localViews;
   const totalClicks = cloudData?.total_ad_clicks ?? localClicks;
   const avgCtr = totalViews > 0 ? Math.round((totalClicks / totalViews) * 1000) / 10 : 0;
   const totalChatMessages = cloudData?.total_chat_messages ?? 0;
+  const totalSkinsUnlocked = cloudData?.total_skins_unlocked ?? 0;
+  const totalReferrals = cloudData?.total_referrals ?? 0;
+  const bannedChatUsers = cloudData?.banned_chat_users ?? 0;
+  const totalCosmos = cloudData?.total_cosmos ?? 0;
+  const totalXpDistributed = cloudData?.total_xp ?? xp.totalXp;
+  const avgCosmosPerPlayer =
+    totalUsers > 0 ? Math.round(totalCosmos / Math.max(1, totalUsers)) : 0;
 
-  // Weekly prize pool: 2,100 × 8 games + 3,000 general = 19,800 Cosmos
-  const weeklyPrizePool = 19800;
+  // Weekly prize pool: 4,200 × 8 games + 6,000 general = 39,600 Cosmos
+  const weeklyPrizePool = 39600;
+
+  const gameBreakdown = cloudData?.game_breakdown ?? [];
+  const maxGameRuns = Math.max(1, ...gameBreakdown.map((g) => g.runs));
+
+  const filteredPlayers = useMemo(() => {
+    const list = cloudData?.recent_players ?? [];
+    const q = playerQuery.trim().toLowerCase();
+    const matched = q
+      ? list.filter(
+          (p) =>
+            p.display_name.toLowerCase().includes(q) ||
+            p.user_code.toLowerCase().includes(q),
+        )
+      : list;
+
+    const sorted = [...matched];
+    if (playerSort === 'cosmos') {
+      sorted.sort((a, b) => b.cosmos_balance - a.cosmos_balance);
+    } else if (playerSort === 'xp') {
+      sorted.sort((a, b) => b.total_xp - a.total_xp);
+    } else if (playerSort === 'banned') {
+      sorted.sort((a, b) => Number(Boolean(b.is_chat_banned)) - Number(Boolean(a.is_chat_banned)));
+    }
+    return sorted;
+  }, [cloudData?.recent_players, playerQuery, playerSort]);
 
   const handleToggleCloudAd = async (ad: AdminAdRow) => {
     setBusyId(ad.id);
@@ -227,6 +325,135 @@ export function AdminDashboardView({
     }
   };
 
+  const handlePlayerCosmosDelta = async (delta: number) => {
+    if (!managedPlayer || controlBusy) return;
+    setControlBusy(true);
+    setControlFeedback(null);
+    const res = await adminAdjustPlayerCosmos({ userId: managedPlayer.id, delta });
+    setControlBusy(false);
+    if (!res.ok) {
+      setControlFeedback({ ok: false, text: res.error ?? 'Échec de la mise à jour.' });
+      return;
+    }
+    setCosmosInput(String(res.balance ?? 0));
+    setControlFeedback({
+      ok: true,
+      text: `Solde mis à jour : ${formatNum(res.balance ?? 0)} Cosmos.`,
+    });
+    await loadDashboard();
+    if (managedPlayer.id === user?.id) void refreshProfile();
+  };
+
+  const handleSetExactCosmos = async () => {
+    if (!managedPlayer || controlBusy) return;
+    const parsed = parseInt(cosmosInput, 10);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      setControlFeedback({ ok: false, text: 'Montant Cosmos invalide.' });
+      return;
+    }
+    setControlBusy(true);
+    setControlFeedback(null);
+    const res = await adminAdjustPlayerCosmos({ userId: managedPlayer.id, setExact: parsed });
+    setControlBusy(false);
+    if (!res.ok) {
+      setControlFeedback({ ok: false, text: res.error ?? 'Échec de la mise à jour.' });
+      return;
+    }
+    setCosmosInput(String(res.balance ?? parsed));
+    setControlFeedback({
+      ok: true,
+      text: `Solde défini à ${formatNum(res.balance ?? parsed)} Cosmos.`,
+    });
+    await loadDashboard();
+    if (managedPlayer.id === user?.id) void refreshProfile();
+  };
+
+  const handleSavePlayerXp = async (overrideWeekly?: number) => {
+    if (!managedPlayer || controlBusy) return;
+    const totalXp = parseInt(totalXpInput, 10);
+    const weeklyXp =
+      typeof overrideWeekly === 'number' ? overrideWeekly : parseInt(weeklyXpInput, 10);
+    if (!Number.isFinite(totalXp) || totalXp < 0 || !Number.isFinite(weeklyXp) || weeklyXp < 0) {
+      setControlFeedback({ ok: false, text: 'Valeurs XP invalides.' });
+      return;
+    }
+    setControlBusy(true);
+    setControlFeedback(null);
+    const res = await adminAdjustPlayerXp({
+      userId: managedPlayer.id,
+      totalXp,
+      weeklyXp,
+    });
+    setControlBusy(false);
+    if (!res.ok) {
+      setControlFeedback({ ok: false, text: res.error ?? 'Échec de la mise à jour XP.' });
+      return;
+    }
+    if (typeof res.total_xp === 'number') setTotalXpInput(String(res.total_xp));
+    if (typeof res.weekly_xp === 'number') setWeeklyXpInput(String(res.weekly_xp));
+    setControlFeedback({ ok: true, text: 'XP du joueur mis à jour.' });
+    await loadDashboard();
+    if (managedPlayer.id === user?.id) void refreshProfile();
+  };
+
+  const handleRenamePlayer = async () => {
+    if (!managedPlayer || controlBusy) return;
+    const clean = renameInput.trim();
+    if (clean.length < 2) {
+      setControlFeedback({ ok: false, text: 'Le pseudo doit contenir au moins 2 caractères.' });
+      return;
+    }
+    setControlBusy(true);
+    setControlFeedback(null);
+    const res = await adminUpdatePlayerName(managedPlayer.id, clean);
+    setControlBusy(false);
+    if (!res.ok) {
+      setControlFeedback({ ok: false, text: res.error ?? 'Impossible de renommer ce joueur.' });
+      return;
+    }
+    setRenameInput(res.displayName ?? clean);
+    setControlFeedback({ ok: true, text: `Pseudo changé en « ${res.displayName ?? clean} ».` });
+    await loadDashboard();
+    if (managedPlayer.id === user?.id) void refreshProfile();
+  };
+
+  const handleToggleChatBan = async (player: AdminPlayerRow) => {
+    if (controlBusy || player.is_admin) return;
+    setControlBusy(true);
+    setControlFeedback(null);
+    const nextBanned = !Boolean(player.is_chat_banned);
+    const res = await adminSetPlayerChatBan(player.id, nextBanned);
+    setControlBusy(false);
+    if (!res.ok) {
+      setControlFeedback({ ok: false, text: res.error ?? 'Impossible de modifier le bannissement.' });
+      return;
+    }
+    setControlFeedback({
+      ok: true,
+      text: res.banned
+        ? `${player.display_name} est suspendu du chat.`
+        : `${player.display_name} peut de nouveau écrire dans le chat.`,
+    });
+    await loadDashboard();
+  };
+
+  const handleDeletePlayerChatMessages = async (player: AdminPlayerRow) => {
+    if (controlBusy) return;
+    setControlBusy(true);
+    setControlFeedback(null);
+    const res = await adminDeletePlayerMessages(player.id);
+    setControlBusy(false);
+    if (!res.ok) {
+      setControlFeedback({ ok: false, text: res.error ?? 'Échec de suppression des messages.' });
+      return;
+    }
+    setControlFeedback({
+      ok: true,
+      text: `${res.deleted ?? 0} message(s) supprimé(s) du chat.`,
+    });
+    await loadDashboard();
+  };
+
   const effectiveReports = cloudData?.recent_reports ?? localReports;
   const openReportsCount =
     cloudData?.open_reports_count ??
@@ -257,7 +484,7 @@ export function AdminDashboardView({
               </span>
             </h2>
             <p className="text-xs text-[#CBD6DE] leading-relaxed">
-              Accès propriétaire · Cosmos infinis · Publicités illimitées et aucune pub affichée en jeu.
+              Accès propriétaire · Cosmos infinis · Contrôle complet des joueurs, publicités et modération.
             </p>
           </div>
 
@@ -281,7 +508,7 @@ export function AdminDashboardView({
           </div>
         </div>
 
-        {/* Status Pills — flat inline indicators */}
+        {/* Status indicators */}
         <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-white/10 pt-3.5 text-xs text-[#DDE6EE]">
           <span className="inline-flex items-center gap-1.5">
             <CheckCircle2 className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
@@ -293,7 +520,7 @@ export function AdminDashboardView({
           </span>
           <span className="inline-flex items-center gap-1.5">
             <CheckCircle2 className="w-3.5 h-3.5 text-[#34D399]" aria-hidden="true" />
-            <span>Niveau 8 non requis</span>
+            <span>Contrôle joueurs &amp; chat actif</span>
           </span>
         </div>
       </section>
@@ -335,7 +562,7 @@ export function AdminDashboardView({
         })}
       </div>
 
-      {/* SECTION 1: APERÇU */}
+      {/* SECTION 1: APERÇU & MÉTRIQUES */}
       {section === 'apercu' && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -347,8 +574,8 @@ export function AdminDashboardView({
               <p className="font-mono-tabular text-2xl font-bold text-[#FAF8F4]">
                 {formatNum(totalUsers)}
               </p>
-              <p className="text-[11px] text-[#8EA5B7]">
-                {formatNum(activeWeekUsers)} actif{activeWeekUsers > 1 ? 's' : ''} cette semaine
+              <p className="text-[11px] font-mono-tabular text-[#8EA5B7]">
+                {formatNum(activeWeekUsers)} actifs sem. · {formatNum(bannedChatUsers)} banni{bannedChatUsers > 1 ? 's' : ''}
               </p>
             </div>
 
@@ -360,7 +587,9 @@ export function AdminDashboardView({
               <p className="font-mono-tabular text-2xl font-bold text-[#FAF8F4]">
                 {formatNum(totalRuns)}
               </p>
-              <p className="text-[11px] text-[#8EA5B7]">Sur les 8 jeux du catalogue</p>
+              <p className="text-[11px] font-mono-tabular text-[#8EA5B7]">
+                +{formatNum(todayRuns)} aujourd’hui (UTC)
+              </p>
             </div>
 
             <div className="rounded-2xl border border-white/10 bg-[#081224]/80 p-4 space-y-1">
@@ -372,7 +601,9 @@ export function AdminDashboardView({
                 {formatNum(activeAds)}
                 <span className="text-sm font-medium text-[#8EA5B7]"> / {formatNum(totalAds)}</span>
               </p>
-              <p className="text-[11px] text-[#8EA5B7]">actives sur le total</p>
+              <p className="text-[11px] font-mono-tabular text-[#8EA5B7]">
+                {formatNum(totalAdBudget)} Cosmos engagés
+              </p>
             </div>
 
             <div className="rounded-2xl border border-white/10 bg-[#081224]/80 p-4 space-y-1">
@@ -390,29 +621,75 @@ export function AdminDashboardView({
 
             <div className="rounded-2xl border border-white/10 bg-[#081224]/80 p-4 space-y-1">
               <div className="inline-flex items-center gap-1.5 text-[11px] text-[#8EA5B7]">
-                <Trophy className="w-3.5 h-3.5 text-[#F2B84B]" aria-hidden="true" />
-                <span>Cagnotte hebdo</span>
+                <BarChart3 className="w-3.5 h-3.5 text-[#F2B84B]" aria-hidden="true" />
+                <span>Cosmos circulation</span>
               </div>
               <p className="inline-flex items-center gap-1.5 font-mono-tabular text-2xl font-bold text-[#F2B84B]">
                 <CosmosCoin size={18} />
-                <span>{formatNum(weeklyPrizePool)}</span>
+                <span>{formatNum(totalCosmos)}</span>
               </p>
-              <p className="text-[11px] text-[#8EA5B7]">3 000 gén. · 2 100 / jeu</p>
+              <p className="text-[11px] font-mono-tabular text-[#8EA5B7]">
+                Moy. {formatNum(avgCosmosPerPlayer)} / joueur · Cagnotte {formatNum(weeklyPrizePool)}
+              </p>
             </div>
 
             <div className="rounded-2xl border border-white/10 bg-[#081224]/80 p-4 space-y-1">
               <div className="inline-flex items-center gap-1.5 text-[11px] text-[#8EA5B7]">
-                <BarChart3 className="w-3.5 h-3.5 text-[#C084FC]" aria-hidden="true" />
-                <span>Cosmos joueurs</span>
+                <Sparkles className="w-3.5 h-3.5 text-[#C084FC]" aria-hidden="true" />
+                <span>Skins &amp; Réseau</span>
               </div>
-              <p className="inline-flex items-center gap-1.5 font-mono-tabular text-2xl font-bold text-[#FAF8F4]">
-                <CosmosCoin size={18} />
-                <span>{formatNum(cloudData?.total_cosmos ?? 0)}</span>
+              <p className="font-mono-tabular text-2xl font-bold text-[#FAF8F4]">
+                {formatNum(totalSkinsUnlocked)}
+                <span className="text-sm font-medium text-[#8EA5B7]"> skins</span>
               </p>
-              <p className="text-[11px] text-[#8EA5B7]">
-                {formatNum(totalChatMessages)} messages chat
+              <p className="text-[11px] font-mono-tabular text-[#8EA5B7]">
+                {formatNum(totalReferrals)} parrainages · {formatNum(totalChatMessages)} msgs ·{' '}
+                {formatNum(totalXpDistributed)} XP
               </p>
             </div>
+          </div>
+
+          {/* 8-Game Popularity Breakdown */}
+          <div className="rounded-2xl border border-white/10 bg-[#081224]/80 p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Gamepad2 className="w-4 h-4 text-[#7DD3FC] shrink-0" aria-hidden="true" />
+                <h3 className="text-sm font-semibold text-[#FAF8F4]">Répartition par jeu</h3>
+              </div>
+              <span className="font-mono-tabular text-[11px] text-[#8EA5B7]">
+                {formatNum(totalRuns)} parties
+              </span>
+            </div>
+
+            {gameBreakdown.length === 0 ? (
+              <p className="text-xs text-[#8EA5B7]">
+                Aucune donnée cloud par jeu disponible pour le moment.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {gameBreakdown.map((item) => {
+                  const pct = Math.max(4, Math.round((item.runs / maxGameRuns) * 100));
+                  return (
+                    <div key={item.game} className="space-y-1 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-[#E2E8F0]">
+                          {GAME_LABELS[item.game] ?? item.game}
+                        </span>
+                        <span className="font-mono-tabular text-[#7DD3FC] font-semibold">
+                          {formatNum(item.runs)}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-[#38BDF8] to-[#F2B84B] origin-left"
+                          style={{ width: '100%', transform: `scaleX(${pct / 100})` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Editable Support WhatsApp Number */}
@@ -505,9 +782,19 @@ export function AdminDashboardView({
                             {REPORT_CATEGORY_LABELS[rep.category] ?? rep.category}
                           </span>
                           <span aria-hidden="true" className="text-white/25">·</span>
-                          <span className="text-[#8EA5B7] font-mono-tabular text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setInspectPlayer({
+                                userCode: rep.reporter_code,
+                                displayName: rep.reporter_name,
+                                contextLabel: 'Auteur du signalement',
+                              })
+                            }
+                            className="text-[#8EA5B7] hover:text-[#FAF8F4] hover:underline font-mono-tabular text-[11px]"
+                          >
                             {rep.reporter_name} ({rep.reporter_code}) · {formatShortDate(rep.created_at)}
-                          </span>
+                          </button>
                         </div>
                         <p className="text-[#E2E8F0] leading-relaxed break-words">{rep.message}</p>
                       </div>
@@ -584,7 +871,19 @@ export function AdminDashboardView({
                             {active ? 'Active' : ad.status === 'completed' ? 'Atteinte' : 'Arrêtée'}
                           </span>
                           <span aria-hidden="true" className="text-white/25">·</span>
-                          <span className="text-[#8EA5B7] truncate">{ad.owner_name}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setInspectPlayer({
+                                userId: ad.owner_id,
+                                displayName: ad.owner_name,
+                                contextLabel: `Annonceur · ${ad.title}`,
+                              })
+                            }
+                            className="text-[#8EA5B7] hover:text-[#FAF8F4] hover:underline truncate"
+                          >
+                            {ad.owner_name}
+                          </button>
                         </div>
                         <p className="text-xs sm:text-sm font-semibold text-[#FAF8F4] truncate">
                           {ad.title}
@@ -663,46 +962,121 @@ export function AdminDashboardView({
         </section>
       )}
 
-      {/* SECTION 3: JOUEURS */}
+      {/* SECTION 3: CONTRÔLE DES JOUEURS */}
       {section === 'joueurs' && (
         <section className="rounded-2xl border border-white/10 bg-[#081224]/80 overflow-hidden">
-          <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10">
-            <h3 className="text-sm font-semibold text-[#FAF8F4]">
-              Joueurs récents ({cloudData?.recent_players.length ?? 0})
-            </h3>
-            <span className="font-mono-tabular text-[11px] text-[#8EA5B7]">
-              Total : {formatNum(totalUsers)}
-            </span>
+          <div className="px-4 sm:px-5 py-3.5 border-b border-white/10 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[#FAF8F4]">
+                Contrôle des joueurs ({filteredPlayers.length})
+              </h3>
+              <span className="font-mono-tabular text-[11px] text-[#8EA5B7]">
+                Total : {formatNum(totalUsers)}
+              </span>
+            </div>
+
+            {cloudData && cloudData.recent_players.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[180px]">
+                  <Search className="w-3.5 h-3.5 text-[#7E95A8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={playerQuery}
+                    onChange={(e) => setPlayerQuery(e.target.value)}
+                    placeholder="Rechercher pseudo ou code EA-…"
+                    aria-label="Rechercher un joueur"
+                    className="w-full min-h-[36px] rounded-xl border border-white/12 bg-[#050C18] pl-8 pr-3 text-xs text-[#FAF8F4] placeholder:text-[#64748B] focus:border-[#F2B84B]/60 focus:outline-none"
+                  />
+                </div>
+                <select
+                  value={playerSort}
+                  onChange={(e) => setPlayerSort(e.target.value as PlayerSortMode)}
+                  aria-label="Trier les joueurs"
+                  className="min-h-[36px] rounded-xl border border-white/12 bg-[#050C18] px-2.5 text-xs text-[#CBD6DE] focus:border-[#F2B84B]/60 focus:outline-none"
+                >
+                  <option value="recent">Récents</option>
+                  <option value="cosmos">Cosmos ↓</option>
+                  <option value="xp">Niveau / XP ↓</option>
+                  <option value="banned">Bannis chat</option>
+                </select>
+              </div>
+            )}
           </div>
+
           {!cloudData || cloudData.recent_players.length === 0 ? (
             <p className="px-5 py-8 text-center text-xs text-[#8EA5B7]">
               La liste complète des joueurs apparaîtra ici dès que Supabase sera connecté.
             </p>
+          ) : filteredPlayers.length === 0 ? (
+            <p className="px-5 py-8 text-center text-xs text-[#8EA5B7]">
+              Aucun joueur ne correspond à cette recherche.
+            </p>
           ) : (
-            <div className="divide-y divide-white/8 max-h-[420px] overflow-y-auto no-scrollbar">
-              {cloudData.recent_players.map((p) => {
+            <div className="divide-y divide-white/8 max-h-[460px] overflow-y-auto no-scrollbar">
+              {filteredPlayers.map((p) => {
                 const lvl = getPlayerLevelInfo(p.total_xp).level;
+                const av = getProfileAvatarById(p.avatar_id);
+                const skin = getCosmeticSkinById(p.selected_skin);
                 return (
                   <div key={p.id} className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
-                    <div className="min-w-0">
-                      <p className="font-semibold text-[#FAF8F4] truncate">
-                        {p.display_name}{' '}
-                        {p.is_admin && (
-                          <span className="ml-1 text-[10px] font-bold text-[#F2B84B]">ADMIN</span>
-                        )}
-                      </p>
-                      <p className="mt-0.5 font-mono-tabular text-[11px] text-[#8EA5B7]">
-                        {p.user_code} · Niv. {lvl} · Inscrit le {formatShortDate(p.created_at)}
-                      </p>
-                    </div>
-                    <div className="text-right font-mono-tabular shrink-0">
-                      <p className="inline-flex items-center gap-1 font-bold text-[#F2B84B]">
-                        <CosmosCoin size={12} />
-                        <span>{p.is_admin ? '∞' : formatNum(p.cosmos_balance)}</span>
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-[#7DD3FC]">
-                        {formatNum(p.weekly_xp)} XP sem.
-                      </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setInspectPlayer({
+                          userId: p.id,
+                          userCode: p.user_code,
+                          displayName: p.display_name,
+                          avatarId: p.avatar_id,
+                          selectedSkinId: p.selected_skin,
+                          totalXp: p.total_xp,
+                          weeklyXp: p.weekly_xp,
+                          createdAt: p.created_at,
+                        })
+                      }
+                      className="flex items-center gap-2.5 min-w-0 flex-1 text-left group/row"
+                    >
+                      <img
+                        src={av.src}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        className={`h-9 w-9 shrink-0 rounded-xl object-cover ${skin.avatarFrameClass}`}
+                      />
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[#FAF8F4] truncate group-hover/row:text-[#7DD3FC]">
+                          {p.display_name}{' '}
+                          {p.is_admin && (
+                            <span className="ml-1 text-[10px] font-bold text-[#F2B84B]">ADMIN</span>
+                          )}
+                          {p.is_chat_banned && (
+                            <span className="ml-1 text-[10px] font-bold text-[#FB7185]">BANNI CHAT</span>
+                          )}
+                        </p>
+                        <p className="mt-0.5 font-mono-tabular text-[11px] text-[#8EA5B7] truncate">
+                          {p.user_code} · Niv. {lvl} · {formatShortDate(p.created_at)}
+                        </p>
+                      </div>
+                    </button>
+
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <div className="text-right font-mono-tabular">
+                        <p className="inline-flex items-center gap-1 font-bold text-[#F2B84B]">
+                          <CosmosCoin size={12} />
+                          <span>{p.is_admin ? '∞' : formatNum(p.cosmos_balance)}</span>
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-[#7DD3FC]">
+                          {formatNum(p.weekly_xp)} XP sem.
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => openManagePlayer(p)}
+                        aria-label={`Gérer ${p.display_name}`}
+                        className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-lg border border-white/12 bg-white/[0.06] text-[11px] font-semibold text-[#FAF8F4] hover:border-[#F2B84B]/50 hover:bg-[#F2B84B]/14 hover:text-[#FFE082] transition-colors"
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span className="hidden sm:inline">Gérer</span>
+                      </button>
                     </div>
                   </div>
                 );
@@ -732,12 +1106,23 @@ export function AdminDashboardView({
               {cloudData.recent_messages.map((msg) => (
                 <div key={msg.id} className="flex items-start justify-between gap-3 px-4 py-3 text-xs">
                   <div className="min-w-0 flex-1">
-                    <p className="font-semibold text-[#FAF8F4]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setInspectPlayer({
+                          userId: msg.user_id,
+                          userCode: msg.author_code,
+                          displayName: msg.author_name,
+                          avatarId: msg.author_avatar ?? 'origin',
+                        })
+                      }
+                      className="font-semibold text-[#FAF8F4] hover:text-[#7DD3FC] hover:underline text-left"
+                    >
                       {msg.author_name}{' '}
                       <span className="font-mono-tabular text-[10px] font-normal text-[#8EA5B7]">
                         {msg.author_code} · {formatShortDate(msg.created_at)}
                       </span>
-                    </p>
+                    </button>
                     <p className="mt-0.5 text-[#CBD6DE] break-words">{msg.text}</p>
                   </div>
                   <button
@@ -755,6 +1140,216 @@ export function AdminDashboardView({
           )}
         </section>
       )}
+
+      {/* ADMIN PLAYER CONTROL MODAL */}
+      {managedPlayer &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="admin-manage-player-title"
+            className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-[#030914]/82 backdrop-blur-sm"
+            onClick={() => setManagedPlayerId(null)}
+          >
+            <div
+              className="relative w-full max-w-[440px] max-h-[90dvh] overflow-y-auto no-scrollbar rounded-2xl border border-white/15 bg-[#0A182D] p-5 sm:p-6 shadow-2xl shadow-black/75 space-y-5"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => setManagedPlayerId(null)}
+                aria-label="Fermer le panneau joueur"
+                className="absolute top-3.5 right-3.5 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#DC2626] text-white hover:bg-[#EF4444] transition-colors"
+              >
+                <X className="w-4 h-4 stroke-[2.6]" aria-hidden="true" />
+              </button>
+
+              <div className="flex items-center gap-3 pr-8">
+                <img
+                  src={getProfileAvatarById(managedPlayer.avatar_id).src}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  className={`h-12 w-12 rounded-xl object-cover shrink-0 ${getCosmeticSkinById(managedPlayer.selected_skin).avatarFrameClass}`}
+                />
+                <div className="min-w-0">
+                  <h3
+                    id="admin-manage-player-title"
+                    className="font-editorial text-lg font-bold text-[#FAF8F4] truncate"
+                  >
+                    {managedPlayer.display_name}
+                  </h3>
+                  <p className="font-mono-tabular text-[11px] text-[#8EA5B7]">
+                    {managedPlayer.user_code} · Niv. {getPlayerLevelInfo(managedPlayer.total_xp).level}
+                    {managedPlayer.referred_by_code ? ` · Parrain ${managedPlayer.referred_by_code}` : ''}
+                  </p>
+                </div>
+              </div>
+
+              {controlFeedback && (
+                <p
+                  role={controlFeedback.ok ? 'status' : 'alert'}
+                  className={`rounded-xl border px-3.5 py-2 text-xs font-medium ${
+                    controlFeedback.ok
+                      ? 'border-[#34D399]/35 bg-[#34D399]/10 text-[#6EE7B7]'
+                      : 'border-[#FB7185]/35 bg-[#FB7185]/10 text-[#FDA4AF]'
+                  }`}
+                >
+                  {controlFeedback.text}
+                </p>
+              )}
+
+              {/* Cosmos controls */}
+              <div className="rounded-xl border border-white/10 bg-[#050C18]/75 p-4 space-y-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[#FAF8F4]">Solde Cosmos</span>
+                  <span className="inline-flex items-center gap-1 font-mono-tabular font-bold text-[#F2B84B]">
+                    <CosmosCoin size={13} />
+                    <span>{formatNum(managedPlayer.cosmos_balance)}</span>
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-4 gap-1.5 font-mono-tabular text-xs">
+                  {[-500, -100, 100, 1000].map((delta) => (
+                    <button
+                      key={delta}
+                      type="button"
+                      disabled={controlBusy}
+                      onClick={() => void handlePlayerCosmosDelta(delta)}
+                      className={`min-h-[34px] rounded-lg border font-bold transition-colors disabled:opacity-50 ${
+                        delta < 0
+                          ? 'border-[#FB7185]/30 bg-[#FB7185]/10 text-[#FDA4AF] hover:bg-[#FB7185]/20'
+                          : 'border-[#34D399]/30 bg-[#34D399]/10 text-[#6EE7B7] hover:bg-[#34D399]/20'
+                      }`}
+                    >
+                      {delta > 0 ? `+${formatNum(delta)}` : formatNum(delta)}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={0}
+                    value={cosmosInput}
+                    onChange={(e) => setCosmosInput(e.target.value)}
+                    aria-label="Solde exact en Cosmos"
+                    className="flex-1 min-h-[38px] rounded-xl border border-white/14 bg-[#081224] px-3 text-xs font-mono-tabular text-[#FAF8F4] focus:border-[#F2B84B] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={controlBusy}
+                    onClick={() => void handleSetExactCosmos()}
+                    className="min-h-[38px] px-3.5 rounded-xl bg-[#F2B84B] text-[#0A1826] text-xs font-bold hover:bg-[#F7C766] disabled:opacity-50 whitespace-nowrap"
+                  >
+                    Définir
+                  </button>
+                </div>
+              </div>
+
+              {/* XP controls */}
+              <div className="rounded-xl border border-white/10 bg-[#050C18]/75 p-4 space-y-3">
+                <span className="block text-xs font-semibold text-[#FAF8F4]">Expérience (XP)</span>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <label className="space-y-1">
+                    <span className="text-[11px] text-[#8EA5B7]">XP total</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={totalXpInput}
+                      onChange={(e) => setTotalXpInput(e.target.value)}
+                      className="w-full min-h-[38px] rounded-xl border border-white/14 bg-[#081224] px-3 text-xs font-mono-tabular text-[#FAF8F4] focus:border-[#38BDF8] focus:outline-none"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[11px] text-[#8EA5B7]">XP semaine</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={weeklyXpInput}
+                      onChange={(e) => setWeeklyXpInput(e.target.value)}
+                      className="w-full min-h-[38px] rounded-xl border border-white/14 bg-[#081224] px-3 text-xs font-mono-tabular text-[#FAF8F4] focus:border-[#38BDF8] focus:outline-none"
+                    />
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={controlBusy}
+                    onClick={() => void handleSavePlayerXp()}
+                    className="flex-1 min-h-[36px] px-3 rounded-xl bg-[#38BDF8] text-[#041322] text-xs font-bold hover:bg-[#7DD3FC] disabled:opacity-50"
+                  >
+                    Appliquer XP
+                  </button>
+                  <button
+                    type="button"
+                    disabled={controlBusy}
+                    onClick={() => void handleSavePlayerXp(0)}
+                    className="min-h-[36px] px-3 rounded-xl border border-white/14 bg-white/[0.06] text-xs font-semibold text-[#CBD6DE] hover:bg-white/14 disabled:opacity-50"
+                  >
+                    RAZ XP sem.
+                  </button>
+                </div>
+              </div>
+
+              {/* Identity & Chat moderation */}
+              <div className="rounded-xl border border-white/10 bg-[#050C18]/75 p-4 space-y-3">
+                <span className="block text-xs font-semibold text-[#FAF8F4]">Identité &amp; Chat</span>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    maxLength={18}
+                    value={renameInput}
+                    onChange={(e) => setRenameInput(e.target.value)}
+                    aria-label="Nouveau pseudo du joueur"
+                    className="flex-1 min-h-[38px] rounded-xl border border-white/14 bg-[#081224] px-3 text-xs text-[#FAF8F4] focus:border-[#F2B84B] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={controlBusy}
+                    onClick={() => void handleRenamePlayer()}
+                    className="min-h-[38px] px-3.5 rounded-xl bg-white/[0.1] text-xs font-semibold text-[#FAF8F4] hover:bg-white/18 disabled:opacity-50"
+                  >
+                    Renommer
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={controlBusy || managedPlayer.is_admin}
+                    onClick={() => void handleToggleChatBan(managedPlayer)}
+                    className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-xl text-xs font-bold transition-colors disabled:opacity-45 ${
+                      managedPlayer.is_chat_banned
+                        ? 'bg-[#34D399]/18 border border-[#34D399]/40 text-[#6EE7B7] hover:bg-[#34D399]/28'
+                        : 'bg-[#FB7185]/16 border border-[#FB7185]/40 text-[#FDA4AF] hover:bg-[#FB7185]/26'
+                    }`}
+                  >
+                    <Ban className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      {managedPlayer.is_chat_banned ? 'Débannir du chat' : 'Bannir du chat'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={controlBusy}
+                    onClick={() => void handleDeletePlayerChatMessages(managedPlayer)}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-white/14 bg-white/[0.06] text-xs font-semibold text-[#CBD6DE] hover:border-[#FB7185]/50 hover:text-[#FDA4AF] disabled:opacity-45"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>Purger ses msgs</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      <PlayerProfileModal
+        player={inspectPlayer}
+        onClose={() => setInspectPlayer(null)}
+      />
     </div>
   );
 }

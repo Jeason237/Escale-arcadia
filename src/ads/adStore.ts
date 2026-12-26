@@ -60,6 +60,12 @@ export function setSharedCloudAdsPool(ads: PromotedAd[]): void {
   }
 }
 
+export function getActiveAdsPool(): PromotedAd[] {
+  const cloudActive = sharedCloudAdsPool.filter((ad) => getAdStatus(ad) === 'active');
+  if (cloudActive.length > 0) return cloudActive;
+  return loadPromotedAds().filter((ad) => getAdStatus(ad) === 'active');
+}
+
 export function estimateDataUrlBytes(dataUrl: string): number {
   const commaIdx = dataUrl.indexOf(',');
   if (commaIdx === -1) return 0;
@@ -117,9 +123,10 @@ export const AD_BUTTON_META: Record<
 
 export const AD_MAX_TITLE = 15;
 export const AD_MAX_DESCRIPTION = 150;
-export const VIEWS_PER_COSMOS = 10;
-export const MIN_AD_BUDGET_COSMOS = 10;
-export const MIN_LEVEL_FOR_ADS = 8;
+export const COSMOS_PER_VIEW = 5;
+export const VIEWS_PER_COSMOS = 0.2;
+export const MIN_AD_BUDGET_COSMOS = 100;
+export const MIN_LEVEL_FOR_ADS = 1;
 export const MAX_ACTIVE_ADS = 1;
 
 export function getAdDisplayName(ad: Pick<PromotedAd, 'title' | 'description'>): string {
@@ -147,9 +154,9 @@ export function computeAdCampaignCost(params: {
   targetViews: number;
 } {
   const days = Math.min(365, Math.max(1, Math.floor(params.durationDays || 1)));
-  const perDay = Math.max(1, Math.floor(params.viewsPerDay || 1000));
+  const perDay = Math.max(20, Math.floor(params.viewsPerDay || 100));
   const totalViews = days * perDay;
-  const total = Math.max(MIN_AD_BUDGET_COSMOS, Math.ceil(totalViews / VIEWS_PER_COSMOS));
+  const total = Math.max(MIN_AD_BUDGET_COSMOS, Math.ceil(totalViews * COSMOS_PER_VIEW));
 
   return {
     durationDays: days,

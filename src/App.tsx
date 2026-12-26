@@ -1,4 +1,4 @@
-import { Component, Suspense, lazy, startTransition, useEffect, useRef, useState } from 'react';
+import { Component, Suspense, lazy, startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   Anchor,
@@ -292,8 +292,8 @@ function AppContent() {
         snapshot.rescuedTotal < 3 && nightsCompleted === 0
           ? 0
           : Math.floor(
-              ((snapshot.rescuedTotal + nightsCompleted * 3 + snapshot.bossesDefeated * 7) * 1.5) /
-                9,
+              ((snapshot.rescuedTotal + nightsCompleted * 3 + snapshot.bossesDefeated * 7) * 15) /
+                45,
             );
       if (earned > 0) {
         addCosmos(earned);
@@ -433,12 +433,10 @@ function AppContent() {
     };
   }, [showGameOverSummary, earnedCosmos]);
 
-  const savedStats = loadSaveStats();
+  const savedStats = useMemo(() => loadSaveStats(), [activeGame, hubTab]);
 
   const handleHubTabChange = (nextTab: HubTab) => {
-    startTransition(() => {
-      setHubTab(nextTab);
-    });
+    setHubTab(nextTab);
   };
 
   const handlePlayFromHub = () => {

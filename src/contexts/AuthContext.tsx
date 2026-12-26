@@ -3,7 +3,7 @@ import type { Session, User } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { registerCloudAdEventHandler, setSharedCloudAdsPool } from '../ads/adStore';
 import {
-  getRandomAvatarId,
+  DEFAULT_AVATAR_ID,
   PROFILE_AVATARS,
   saveSelectedAvatarId,
   type ProfileAvatarId,
@@ -140,7 +140,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [loadProfileForUser]);
 
   const registerWithEmail = useCallback(async (params: RegisterParams) => {
-    const chosenAvatar = params.avatarId ?? getRandomAvatarId();
+    const chosenAvatar = params.avatarId ?? DEFAULT_AVATAR_ID;
     const result = await signUpWithEmail({
       email: params.email,
       password: params.password,

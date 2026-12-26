@@ -1,4 +1,5 @@
 export type ProfileAvatarId =
+  | 'origin'
   | 'ninja'
   | 'lion'
   | 'wolf'
@@ -30,10 +31,12 @@ export interface ProfileAvatarItem {
   src: string;
 }
 
+export const DEFAULT_AVATAR_ID: ProfileAvatarId = 'origin';
 export const PROFILE_AVATAR_KEY = 'escale_profile_avatar_v1';
 export const PROFILE_AVATAR_EVENT = 'escale-avatar-updated';
 
 export const PROFILE_AVATARS: ProfileAvatarItem[] = [
+  { id: 'origin', label: 'Phare Originel', src: new URL('../assets/images/avatar_origin.webp', import.meta.url).href },
   { id: 'ninja', label: 'Cyber Ninja', src: new URL('../assets/images/avatar_ninja.webp', import.meta.url).href },
   { id: 'luna', label: 'Luna Astrale', src: new URL('../assets/images/avatar_luna.webp', import.meta.url).href },
   { id: 'lion', label: 'Roi Lion', src: new URL('../assets/images/avatar_lion.webp', import.meta.url).href },
@@ -64,9 +67,12 @@ export function getProfileAvatarById(id?: string | null): ProfileAvatarItem {
   return PROFILE_AVATARS.find((item) => item.id === id) ?? PROFILE_AVATARS[0];
 }
 
+export function getDefaultAvatarId(): ProfileAvatarId {
+  return DEFAULT_AVATAR_ID;
+}
+
 export function getRandomAvatarId(): ProfileAvatarId {
-  const index = Math.floor(Math.random() * PROFILE_AVATARS.length);
-  return PROFILE_AVATARS[index]?.id ?? 'ninja';
+  return DEFAULT_AVATAR_ID;
 }
 
 export function loadSelectedAvatarId(): ProfileAvatarId {
@@ -78,7 +84,7 @@ export function loadSelectedAvatarId(): ProfileAvatarId {
   } catch {
     // ignore storage errors
   }
-  return 'ninja';
+  return DEFAULT_AVATAR_ID;
 }
 
 export function saveSelectedAvatarId(id: ProfileAvatarId): void {

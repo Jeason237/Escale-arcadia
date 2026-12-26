@@ -66,7 +66,7 @@ export function LegalDocModal({ doc, onClose }: LegalModalProps) {
               <section className="space-y-1.5">
                 <h3 className="font-semibold text-[#FAF8F4]">2. Cosmos &amp; récompenses</h3>
                 <p>
-                  Les Cosmos sont des unités virtuelles internes sans valeur monétaire et non convertibles en argent réel. Les récompenses hebdomadaires (2 100 Cosmos à partager par jeu et 3 000 au classement général) sont attribuées chaque lundi selon le classement enregistré.
+                  Les Cosmos sont des unités virtuelles internes sans valeur monétaire et non convertibles en argent réel. Les récompenses hebdomadaires (4 200 Cosmos à partager par jeu et 6 000 au classement général) sont attribuées chaque lundi selon le classement enregistré.
                 </p>
               </section>
               <section className="space-y-1.5">

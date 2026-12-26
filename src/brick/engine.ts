@@ -66,7 +66,7 @@ export function computeBrickRewards(params: {
   if (params.score < 220 && params.bricksBroken < 10) return { cosmos: 0, xp: 0 };
   const waveBonus = Math.max(0, params.wave - 1);
   const cosmos = Math.floor(
-    ((params.score + params.bricksBroken * 20 + waveBonus * 320) * 1.5) / 2400,
+    ((params.score + params.bricksBroken * 20 + waveBonus * 320) * 1.5) / 1200,
   );
   const rawXp =
     (Math.floor(params.score / 550) +

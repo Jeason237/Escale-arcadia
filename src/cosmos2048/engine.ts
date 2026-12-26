@@ -160,18 +160,14 @@ export function compute2048Rewards(params: {
 
   const tierBonus =
     params.maxTile >= 2048
-      ? 10
+      ? 30
       : params.maxTile >= 1024
-        ? 5
+        ? 20
         : params.maxTile >= 512
-          ? 3
-          : params.maxTile >= 256
-            ? 2
-            : params.maxTile >= 64
-              ? 1
-              : 0;
-  const rawCosmos = Math.floor((params.score + params.maxTile * 4 + params.moves * 4) / 900);
-  const cosmos = Math.max(1, Math.floor((rawCosmos + tierBonus) / 1.5));
+          ? 10
+          : 0;
+  const rawCosmos = Math.floor((params.score + params.maxTile * 4 + params.moves * 4) / 450);
+  const cosmos = Math.floor((rawCosmos + tierBonus) / 1.5);
 
   const rawXp =
     (Math.floor(params.score / 260) +

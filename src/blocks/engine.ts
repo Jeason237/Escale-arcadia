@@ -307,7 +307,7 @@ export function computeBlocksRewards(params: {
   if (!qualified) return { cosmos: 0, xp: 0 };
 
   const cosmos = Math.floor(
-    ((params.score + params.linesCleared * 120 + params.maxCombo * 90) * 1.5) / 2600,
+    ((params.score + params.linesCleared * 120 + params.maxCombo * 90) * 1.5) / 1150,
   );
   const rawXp =
     (Math.floor(params.score / 650) +

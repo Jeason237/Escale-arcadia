@@ -23,7 +23,22 @@ export interface CloudProfile {
   week_key: string;
   referred_by_code: string | null;
   is_admin?: boolean;
+  is_chat_banned?: boolean;
+  unlocked_skins?: string[];
+  selected_skin?: string;
+  unlocked_avatars?: string[];
   created_at: string;
+}
+
+export interface PublicPlayerProfile {
+  id: string;
+  user_code: string;
+  display_name: string;
+  avatar_id: string;
+  selected_skin?: string;
+  total_xp: number;
+  weekly_xp: number;
+  created_at?: string;
 }
 
 export interface AdminPlayerRow {
@@ -31,10 +46,13 @@ export interface AdminPlayerRow {
   user_code: string;
   display_name: string;
   avatar_id: string;
+  selected_skin?: string;
   cosmos_balance: number;
   total_xp: number;
   weekly_xp: number;
   is_admin: boolean;
+  is_chat_banned?: boolean;
+  referred_by_code?: string | null;
   created_at: string;
 }
 
@@ -60,8 +78,10 @@ export interface AdminAdRow {
 
 export interface AdminChatRow {
   id: string;
+  user_id?: string;
   author_name: string;
   author_code: string;
+  author_avatar?: string;
   text: string;
   created_at: string;
 }
@@ -76,18 +96,30 @@ export interface AdminReportRow {
   created_at: string;
 }
 
+export interface AdminGameBreakdownRow {
+  game: string;
+  runs: number;
+}
+
 export interface AdminDashboardData {
   total_users: number;
   active_week_users: number;
   total_runs: number;
+  today_runs?: number;
   total_cosmos: number;
+  total_xp?: number;
+  total_referrals?: number;
+  banned_chat_users?: number;
+  total_skins_unlocked?: number;
   total_ads: number;
   active_ads: number;
+  total_ad_budget_cosmos?: number;
   total_ad_views: number;
   total_ad_clicks: number;
   total_chat_messages: number;
   open_reports_count?: number;
   support_whatsapp?: string;
+  game_breakdown?: AdminGameBreakdownRow[];
   recent_players: AdminPlayerRow[];
   ads: AdminAdRow[];
   recent_messages: AdminChatRow[];
@@ -103,8 +135,14 @@ export interface CloudReferralRow {
   total_xp_earned: number;
   created_at: string;
   referred?: {
+    id?: string;
     display_name: string;
     user_code: string;
+    avatar_id?: string;
+    selected_skin?: string;
+    total_xp?: number;
+    weekly_xp?: number;
+    created_at?: string;
   } | null;
 }
 
@@ -113,8 +151,10 @@ export interface CloudLeaderboardRow {
   user_code: string;
   display_name: string;
   avatar_id: string;
+  selected_skin?: string;
   weekly_xp: number;
   total_xp: number;
+  created_at?: string;
 }
 
 export interface CloudGameScoreRow {
@@ -130,6 +170,11 @@ export interface CloudGameScoreRow {
   player?: {
     display_name: string;
     avatar_id: string;
+    user_code?: string;
+    selected_skin?: string;
+    total_xp?: number;
+    weekly_xp?: number;
+    created_at?: string;
   } | null;
 }
 
@@ -274,13 +319,13 @@ export async function fetchMyProfile(userId: string): Promise<CloudProfile | nul
   const { data, error } = await supabase
     .from('profiles')
     .select(
-      'id, user_code, display_name, avatar_id, cosmos_balance, total_xp, weekly_xp, week_key, referred_by_code, is_admin, created_at',
+      'id, user_code, display_name, avatar_id, cosmos_balance, total_xp, weekly_xp, week_key, referred_by_code, is_admin, is_chat_banned, unlocked_skins, selected_skin, unlocked_avatars, created_at',
     )
     .eq('id', userId)
     .maybeSingle();
 
   if (error || !data) {
-    // Graceful fallback if the database schema has not yet added is_admin
+    // Graceful fallback if the database schema has not yet added is_admin, is_chat_banned or cosmetic skins columns
     const fallback = await supabase
       .from('profiles')
       .select(
@@ -292,6 +337,38 @@ export async function fetchMyProfile(userId: string): Promise<CloudProfile | nul
     return fallback.data as CloudProfile;
   }
   return data as CloudProfile;
+}
+
+export async function fetchPublicPlayerProfile(params: {
+  userId?: string;
+  userCode?: string;
+}): Promise<PublicPlayerProfile | null> {
+  if (!supabase) return null;
+  const { userId, userCode } = params;
+  if (!userId && !userCode) return null;
+
+  const queryWithSkin = supabase
+    .from('public_profiles')
+    .select('id, user_code, display_name, avatar_id, selected_skin, total_xp, weekly_xp, created_at');
+  const filteredWithSkin = userId
+    ? queryWithSkin.eq('id', userId)
+    : queryWithSkin.eq('user_code', userCode!);
+  const { data, error } = await filteredWithSkin.maybeSingle();
+
+  if (!error && data) {
+    return data as PublicPlayerProfile;
+  }
+
+  // Fallback if selected_skin has not yet been added to public_profiles view
+  const fallbackQuery = supabase
+    .from('public_profiles')
+    .select('id, user_code, display_name, avatar_id, total_xp, weekly_xp, created_at');
+  const fallbackFiltered = userId
+    ? fallbackQuery.eq('id', userId)
+    : fallbackQuery.eq('user_code', userCode!);
+  const fallback = await fallbackFiltered.maybeSingle();
+  if (fallback.error || !fallback.data) return null;
+  return fallback.data as PublicPlayerProfile;
 }
 
 export async function attachPendingReferralIfNeeded(): Promise<string | null> {
@@ -315,6 +392,118 @@ export async function updateCloudProfileIdentity(
   if (!supabase) return false;
   const { error } = await supabase.from('profiles').update(patch).eq('id', userId);
   return !error;
+}
+
+export async function purchaseCloudCosmeticSkin(skinId: string): Promise<{
+  ok: boolean;
+  error?: string;
+  cosmosBalance?: number;
+  unlockedSkins?: string[];
+  selectedSkin?: string;
+}> {
+  if (!supabase) {
+    return { ok: false, error: 'Supabase non configuré.' };
+  }
+  const { data, error } = await supabase.rpc('purchase_cosmetic_skin', {
+    p_skin_id: skinId,
+  });
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+  const res = data as {
+    ok?: boolean;
+    error?: string;
+    cosmos_balance?: number;
+    unlocked_skins?: string[];
+    selected_skin?: string;
+  } | null;
+  if (!res?.ok) {
+    return { ok: false, error: res?.error ?? 'Achat impossible.' };
+  }
+  return {
+    ok: true,
+    cosmosBalance: res.cosmos_balance,
+    unlockedSkins: Array.isArray(res.unlocked_skins) ? res.unlocked_skins : ['classique', skinId],
+    selectedSkin: res.selected_skin ?? skinId,
+  };
+}
+
+export async function selectCloudCosmeticSkin(skinId: string): Promise<{
+  ok: boolean;
+  error?: string;
+  selectedSkin?: string;
+}> {
+  if (!supabase) {
+    return { ok: false, error: 'Supabase non configuré.' };
+  }
+  const { data, error } = await supabase.rpc('select_cosmetic_skin', {
+    p_skin_id: skinId,
+  });
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+  const res = data as { ok?: boolean; error?: string; selected_skin?: string } | null;
+  if (!res?.ok) {
+    return { ok: false, error: res?.error ?? 'Sélection impossible.' };
+  }
+  return { ok: true, selectedSkin: res.selected_skin ?? skinId };
+}
+
+export async function purchaseCloudCosmeticAvatar(avatarId: string): Promise<{
+  ok: boolean;
+  error?: string;
+  cosmosBalance?: number;
+  unlockedAvatars?: string[];
+  avatarId?: string;
+}> {
+  if (!supabase) {
+    return { ok: false, error: 'Supabase non configuré.' };
+  }
+  const { data, error } = await supabase.rpc('purchase_cosmetic_avatar', {
+    p_avatar_id: avatarId,
+  });
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+  const res = data as {
+    ok?: boolean;
+    error?: string;
+    cosmos_balance?: number;
+    unlocked_avatars?: string[];
+    avatar_id?: string;
+  } | null;
+  if (!res?.ok) {
+    return { ok: false, error: res?.error ?? 'Achat impossible.' };
+  }
+  return {
+    ok: true,
+    cosmosBalance: res.cosmos_balance,
+    unlockedAvatars: Array.isArray(res.unlocked_avatars)
+      ? res.unlocked_avatars
+      : ['origin', avatarId],
+    avatarId: res.avatar_id ?? avatarId,
+  };
+}
+
+export async function selectCloudCosmeticAvatar(avatarId: string): Promise<{
+  ok: boolean;
+  error?: string;
+  avatarId?: string;
+}> {
+  if (!supabase) {
+    return { ok: false, error: 'Supabase non configuré.' };
+  }
+  const { data, error } = await supabase.rpc('select_cosmetic_avatar', {
+    p_avatar_id: avatarId,
+  });
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+  const res = data as { ok?: boolean; error?: string; avatar_id?: string } | null;
+  if (!res?.ok) {
+    return { ok: false, error: res?.error ?? 'Sélection impossible.' };
+  }
+  return { ok: true, avatarId: res.avatar_id ?? avatarId };
 }
 
 export async function recordCloudGameRun(params: {
@@ -352,13 +541,24 @@ export async function fetchGeneralWeeklyLeaderboard(limit = 50): Promise<CloudLe
   if (!supabase) return [];
   const { data, error } = await supabase
     .from('public_profiles')
-    .select('id, user_code, display_name, avatar_id, weekly_xp, total_xp')
+    .select('id, user_code, display_name, avatar_id, selected_skin, weekly_xp, total_xp, created_at')
     .gt('weekly_xp', 0)
     .order('weekly_xp', { ascending: false })
     .limit(limit);
 
-  if (error || !data) return [];
-  return data as CloudLeaderboardRow[];
+  if (!error && data) {
+    return data as CloudLeaderboardRow[];
+  }
+
+  const fallback = await supabase
+    .from('public_profiles')
+    .select('id, user_code, display_name, avatar_id, weekly_xp, total_xp, created_at')
+    .gt('weekly_xp', 0)
+    .order('weekly_xp', { ascending: false })
+    .limit(limit);
+
+  if (fallback.error || !fallback.data) return [];
+  return fallback.data as CloudLeaderboardRow[];
 }
 
 export async function fetchGameWeeklyLeaderboard(
@@ -392,15 +592,45 @@ export async function fetchGameWeeklyLeaderboard(
   const ids = best.map((r) => r.user_id);
   if (ids.length === 0) return best;
 
-  const { data: profiles } = await supabase
+  type PublicRowSample = {
+    id: string;
+    user_code?: string;
+    display_name: string;
+    avatar_id: string;
+    selected_skin?: string;
+    total_xp?: number;
+    weekly_xp?: number;
+    created_at?: string;
+  };
+
+  const profilesResp = await supabase
     .from('public_profiles')
-    .select('id, display_name, avatar_id')
+    .select('id, user_code, display_name, avatar_id, selected_skin, total_xp, weekly_xp, created_at')
     .in('id', ids);
 
-  const profileMap = new Map<string, { display_name: string; avatar_id: string }>();
-  if (Array.isArray(profiles)) {
-    for (const p of profiles as Array<{ id: string; display_name: string; avatar_id: string }>) {
-      profileMap.set(p.id, { display_name: p.display_name, avatar_id: p.avatar_id });
+  let rawProfiles: PublicRowSample[] | null =
+    (profilesResp.data as PublicRowSample[] | null) ?? null;
+
+  if (profilesResp.error) {
+    const fallbackResp = await supabase
+      .from('public_profiles')
+      .select('id, user_code, display_name, avatar_id, total_xp, weekly_xp, created_at')
+      .in('id', ids);
+    rawProfiles = (fallbackResp.data as PublicRowSample[] | null) ?? null;
+  }
+
+  const profileMap = new Map<string, CloudGameScoreRow['player']>();
+  if (Array.isArray(rawProfiles)) {
+    for (const p of rawProfiles) {
+      profileMap.set(p.id, {
+        display_name: p.display_name,
+        avatar_id: p.avatar_id,
+        user_code: p.user_code,
+        selected_skin: p.selected_skin,
+        total_xp: p.total_xp,
+        weekly_xp: p.weekly_xp,
+        created_at: p.created_at,
+      });
     }
   }
 
@@ -424,15 +654,46 @@ export async function fetchMyReferrals(userId: string): Promise<CloudReferralRow
   const ids = rows.map((r) => r.referred_id);
   if (ids.length === 0) return rows;
 
-  const { data: profiles } = await supabase
+  type ReferralProfileSample = {
+    id: string;
+    display_name: string;
+    user_code: string;
+    avatar_id?: string;
+    selected_skin?: string;
+    total_xp?: number;
+    weekly_xp?: number;
+    created_at?: string;
+  };
+
+  const profilesResp = await supabase
     .from('public_profiles')
-    .select('id, display_name, user_code')
+    .select('id, display_name, user_code, avatar_id, selected_skin, total_xp, weekly_xp, created_at')
     .in('id', ids);
 
-  const profileMap = new Map<string, { display_name: string; user_code: string }>();
-  if (Array.isArray(profiles)) {
-    for (const p of profiles as Array<{ id: string; display_name: string; user_code: string }>) {
-      profileMap.set(p.id, { display_name: p.display_name, user_code: p.user_code });
+  let rawProfiles: ReferralProfileSample[] | null =
+    (profilesResp.data as ReferralProfileSample[] | null) ?? null;
+
+  if (profilesResp.error) {
+    const fallbackResp = await supabase
+      .from('public_profiles')
+      .select('id, display_name, user_code')
+      .in('id', ids);
+    rawProfiles = (fallbackResp.data as ReferralProfileSample[] | null) ?? null;
+  }
+
+  const profileMap = new Map<string, CloudReferralRow['referred']>();
+  if (Array.isArray(rawProfiles)) {
+    for (const p of rawProfiles) {
+      profileMap.set(p.id, {
+        id: p.id,
+        display_name: p.display_name,
+        user_code: p.user_code,
+        avatar_id: p.avatar_id,
+        selected_skin: p.selected_skin,
+        total_xp: p.total_xp,
+        weekly_xp: p.weekly_xp,
+        created_at: p.created_at,
+      });
     }
   }
 
@@ -457,6 +718,74 @@ export async function fetchAdminDashboardData(): Promise<{
     return { data: null, error: 'Données indisponibles' };
   }
   return { data: data as AdminDashboardData, error: null };
+}
+
+export async function adminAdjustPlayerCosmos(params: {
+  userId: string;
+  delta?: number;
+  setExact?: number | null;
+}): Promise<{ ok: boolean; balance?: number; error?: string }> {
+  if (!supabase) return { ok: false, error: 'Supabase non configuré.' };
+  const { data, error } = await supabase.rpc('admin_adjust_player_cosmos', {
+    p_user_id: params.userId,
+    p_delta: params.delta ?? 0,
+    p_set_exact: typeof params.setExact === 'number' ? params.setExact : null,
+  });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, balance: typeof data === 'number' ? data : 0 };
+}
+
+export async function adminAdjustPlayerXp(params: {
+  userId: string;
+  totalXp?: number | null;
+  weeklyXp?: number | null;
+}): Promise<{ ok: boolean; total_xp?: number; weekly_xp?: number; error?: string }> {
+  if (!supabase) return { ok: false, error: 'Supabase non configuré.' };
+  const { data, error } = await supabase.rpc('admin_adjust_player_xp', {
+    p_user_id: params.userId,
+    p_total_xp: typeof params.totalXp === 'number' ? params.totalXp : null,
+    p_weekly_xp: typeof params.weeklyXp === 'number' ? params.weeklyXp : null,
+  });
+  if (error) return { ok: false, error: error.message };
+  const res = data as { total_xp?: number; weekly_xp?: number } | null;
+  return { ok: true, total_xp: res?.total_xp, weekly_xp: res?.weekly_xp };
+}
+
+export async function adminSetPlayerChatBan(
+  userId: string,
+  banned: boolean,
+): Promise<{ ok: boolean; banned?: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: 'Supabase non configuré.' };
+  const { data, error } = await supabase.rpc('admin_set_player_chat_ban', {
+    p_user_id: userId,
+    p_banned: banned,
+  });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, banned: Boolean(data) };
+}
+
+export async function adminUpdatePlayerName(
+  userId: string,
+  displayName: string,
+): Promise<{ ok: boolean; displayName?: string; error?: string }> {
+  if (!supabase) return { ok: false, error: 'Supabase non configuré.' };
+  const { data, error } = await supabase.rpc('admin_update_player_name', {
+    p_user_id: userId,
+    p_display_name: displayName,
+  });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, displayName: typeof data === 'string' ? data : displayName };
+}
+
+export async function adminDeletePlayerMessages(
+  userId: string,
+): Promise<{ ok: boolean; deleted?: number; error?: string }> {
+  if (!supabase) return { ok: false, error: 'Supabase non configuré.' };
+  const { data, error } = await supabase.rpc('admin_delete_player_messages', {
+    p_user_id: userId,
+  });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, deleted: typeof data === 'number' ? data : 0 };
 }
 
 export async function adminDeleteAd(adId: string): Promise<boolean> {

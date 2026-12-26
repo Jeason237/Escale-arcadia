@@ -1,17 +1,14 @@
-import { Suspense, lazy, startTransition, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BarChart3,
   Bell,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Copy,
   Eye,
   FileText,
   Flag,
   Link2,
-  Lock,
   LogOut,
   Megaphone,
   MessageSquare,
@@ -20,6 +17,7 @@ import {
   Share2,
   Shield,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Trophy,
   User,
@@ -30,7 +28,6 @@ import {
 } from 'lucide-react';
 import {
   AD_BUTTON_META,
-  MIN_LEVEL_FOR_ADS,
   deletePromotedAd,
   getActiveAdsCount,
   getAdCtr,
@@ -51,9 +48,8 @@ import { getPlayerLevelInfo, loadXpState } from '../game/xpStore';
 import {
   getProfileAvatarById,
   loadSelectedAvatarId,
+  PROFILE_AVATAR_EVENT,
   PROFILE_AVATAR_KEY,
-  PROFILE_AVATARS,
-  saveSelectedAvatarId,
   type ProfileAvatarId,
 } from '../game/profileAvatars';
 import { getOrCreateUserCode, USER_CODE_KEY } from '../game/userCode';
@@ -79,7 +75,6 @@ import {
   fetchMyReferrals,
   fetchSupportWhatsApp,
   PENDING_REFERRAL_KEY,
-  updateCloudProfileIdentity,
   type CloudReferralRow,
 } from '../lib/supabaseService';
 import {
@@ -87,18 +82,26 @@ import {
   loadLocalSupportWhatsApp,
   SUPPORT_WHATSAPP_EVENT,
 } from '../lib/supportStore';
+import {
+  COSMETIC_SKINS_EVENT,
+  COSMETIC_SKINS_KEY,
+  getCosmeticSkinById,
+  loadCosmeticSkinsState,
+  type CosmeticSkinsState,
+} from '../skins/skinStore';
 import { CosmosCoin } from './CosmosCoin';
 import { AuthCard } from './AuthCard';
 import type { LegalDocType } from './LegalAndSupportModals';
 import { PWAInstallButton } from './PWAInstallButton';
+import { RankingView } from './RankingView';
+import { SkinsShopView } from './SkinsShopView';
 import { SponsoredCard } from './SponsoredInterstitialModal';
+import { PlayerProfileModal, type NetworkPlayerSeed } from './PlayerProfileModal';
 
-const loadRankingView = () => import('./RankingView');
 const loadAdStatsPanel = () => import('./AdStatsPanel');
 const loadAdminDashboardView = () => import('./AdminDashboardView');
 const loadLegalAndSupportModals = () => import('./LegalAndSupportModals');
 
-const RankingView = lazy(() => loadRankingView().then((m) => ({ default: m.RankingView })));
 const AdStatsPanel = lazy(() => loadAdStatsPanel().then((m) => ({ default: m.AdStatsPanel })));
 const AdminDashboardView = lazy(() =>
   loadAdminDashboardView().then((m) => ({ default: m.AdminDashboardView })),
@@ -111,19 +114,26 @@ const ReportModal = lazy(() =>
 );
 
 function prefetchAccountSubTab(tab: AccountSubTab): void {
-  if (tab === 'classement') void loadRankingView();
-  else if (tab === 'publicites') void loadAdStatsPanel();
+  if (tab === 'publicites') void loadAdStatsPanel();
   else if (tab === 'reglages') void loadLegalAndSupportModals();
   else if (tab === 'admin') void loadAdminDashboardView();
 }
 
-export type AccountSubTab = 'profil' | 'classement' | 'publicites' | 'parrainage' | 'reglages' | 'admin';
+export type AccountSubTab =
+  | 'profil'
+  | 'skins'
+  | 'classement'
+  | 'publicites'
+  | 'parrainage'
+  | 'reglages'
+  | 'admin';
 
 interface AccountViewProps {
   stats: SaveStats;
   playerName: string;
   onSavePlayerName: (name: string) => void;
   cosmosBalance: number;
+  onCosmosChanged?: (balance: number) => void;
   ads: PromotedAd[];
   onAdsUpdated: (ads: PromotedAd[]) => void;
   onOpenCreateAd: () => void;
@@ -160,6 +170,7 @@ export function AccountView({
   playerName,
   onSavePlayerName,
   cosmosBalance,
+  onCosmosChanged,
   ads,
   onAdsUpdated,
   onOpenCreateAd,
@@ -177,17 +188,21 @@ export function AccountView({
 }: AccountViewProps) {
   const [internalSubTab, setInternalSubTab] = useState<AccountSubTab>(activeSubTab ?? 'profil');
   const subTab = activeSubTab ?? internalSubTab;
+  const [skinsMounted, setSkinsMounted] = useState<boolean>(() => subTab === 'skins');
+  const [rankingMounted, setRankingMounted] = useState<boolean>(() => subTab === 'classement');
   const setSubTab = (next: AccountSubTab) => {
     prefetchAccountSubTab(next);
-    startTransition(() => {
-      setInternalSubTab(next);
-      onSubTabChange?.(next);
-    });
+    if (next === 'skins') setSkinsMounted(true);
+    else if (next === 'classement') setRankingMounted(true);
+    setInternalSubTab(next);
+    onSubTabChange?.(next);
   };
 
   useEffect(() => {
     if (activeSubTab) {
       setInternalSubTab(activeSubTab);
+      if (activeSubTab === 'skins') setSkinsMounted(true);
+      else if (activeSubTab === 'classement') setRankingMounted(true);
     }
   }, [activeSubTab]);
 
@@ -197,7 +212,6 @@ export function AccountView({
   const [codeCopied, setCodeCopied] = useState(false);
   const [localUserCode] = useState<string>(() => externalUserCode ?? getOrCreateUserCode());
   const userCode = externalUserCode ?? localUserCode;
-  const avatarCarouselRef = useRef<HTMLDivElement | null>(null);
   const [selectedStatsAdId, setSelectedStatsAdId] = useState<string | null>(null);
   const [previewAd, setPreviewAd] = useState<PromotedAd | null>(null);
   const [confirmDeleteAdId, setConfirmDeleteAdId] = useState<string | null>(null);
@@ -206,7 +220,6 @@ export function AccountView({
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => !loadSaveStats().muted);
   const [notificationsOn, setNotificationsOn] = useState<boolean>(() => isNotificationsEnabled());
   const [avatarId, setAvatarId] = useState<ProfileAvatarId>(() => loadSelectedAvatarId());
-  const [avatarDraftId, setAvatarDraftId] = useState<ProfileAvatarId>(avatarId);
   const { configured, user, profile, isAdmin, logout } = useAuth();
   const [referral, setReferral] = useState<ReferralState>(() => loadReferralState());
   const [cloudReferrals, setCloudReferrals] = useState<CloudReferralRow[] | null>(null);
@@ -214,21 +227,30 @@ export function AccountView({
   const [supportWhatsApp, setSupportWhatsApp] = useState<string>(() => loadLocalSupportWhatsApp());
   const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
+  const [cosmeticSkins, setCosmeticSkins] = useState<CosmeticSkinsState>(() =>
+    loadCosmeticSkinsState(),
+  );
+  const [selectedNetworkPlayer, setSelectedNetworkPlayer] = useState<NetworkPlayerSeed | null>(null);
 
   useEffect(() => {
     const syncReferral = () => setReferral(loadReferralState());
     const syncWhatsApp = () => setSupportWhatsApp(loadLocalSupportWhatsApp());
+    const syncSkins = () => setCosmeticSkins(loadCosmeticSkinsState());
+    const syncAvatar = () => setAvatarId(loadSelectedAvatarId());
     window.addEventListener(REFERRAL_EVENT, syncReferral);
     window.addEventListener(SUPPORT_WHATSAPP_EVENT, syncWhatsApp);
+    window.addEventListener(COSMETIC_SKINS_EVENT, syncSkins);
+    window.addEventListener(PROFILE_AVATAR_EVENT, syncAvatar);
     return () => {
       window.removeEventListener(REFERRAL_EVENT, syncReferral);
       window.removeEventListener(SUPPORT_WHATSAPP_EVENT, syncWhatsApp);
+      window.removeEventListener(COSMETIC_SKINS_EVENT, syncSkins);
+      window.removeEventListener(PROFILE_AVATAR_EVENT, syncAvatar);
     };
   }, []);
 
   useEffect(() => {
     const loaders = [
-      loadRankingView,
       loadAdStatsPanel,
       loadLegalAndSupportModals,
       ...(isAdmin ? [loadAdminDashboardView] : []),
@@ -243,13 +265,17 @@ export function AccountView({
     };
   }, [isAdmin]);
 
-  const whatsappFetchedRef = useRef(false);
+  const whatsappFetchedAtRef = useRef<number>(0);
   const referralsFetchedForRef = useRef<string | null>(null);
+  const referralsFetchedAtRef = useRef<number>(0);
 
   useEffect(() => {
     if (!configured) return;
-    if (whatsappFetchedRef.current && subTab !== 'reglages') return;
-    whatsappFetchedRef.current = true;
+    const now = Date.now();
+    if (whatsappFetchedAtRef.current > 0 && (subTab !== 'reglages' || now - whatsappFetchedAtRef.current < 20_000)) {
+      return;
+    }
+    whatsappFetchedAtRef.current = now;
     let cancelled = false;
     void fetchSupportWhatsApp().then((val) => {
       if (!cancelled && val !== null) {
@@ -264,11 +290,19 @@ export function AccountView({
   useEffect(() => {
     if (!user) {
       referralsFetchedForRef.current = null;
+      referralsFetchedAtRef.current = 0;
       setCloudReferrals(null);
       return;
     }
-    if (referralsFetchedForRef.current === user.id && subTab !== 'parrainage') return;
+    const now = Date.now();
+    if (
+      referralsFetchedForRef.current === user.id &&
+      (subTab !== 'parrainage' || now - referralsFetchedAtRef.current < 20_000)
+    ) {
+      return;
+    }
     referralsFetchedForRef.current = user.id;
+    referralsFetchedAtRef.current = now;
     let cancelled = false;
     void fetchMyReferrals(user.id).then((rows) => {
       if (!cancelled) setCloudReferrals(rows);
@@ -282,15 +316,29 @@ export function AccountView({
     user && cloudReferrals
       ? cloudReferrals.map((row) => ({
           id: row.id,
+          referredId: row.referred_id,
           code: row.referred?.user_code ?? 'EA-0000',
           name: row.referred?.display_name ?? 'Joueur',
+          avatarId: row.referred?.avatar_id,
+          selectedSkinId: row.referred?.selected_skin,
+          totalXp: row.referred?.total_xp,
+          weeklyXp: row.referred?.weekly_xp,
+          createdAt: row.referred?.created_at,
           joinedAt: new Date(row.created_at).getTime() || Date.now(),
           totalCosmosEarned: row.total_cosmos_earned,
           totalXpEarned: row.total_xp_earned,
           commissionCosmos: row.commission_cosmos,
           commissionXp: row.commission_xp,
         }))
-      : referral.referrals;
+      : referral.referrals.map((entry) => ({
+          ...entry,
+          referredId: undefined,
+          avatarId: undefined,
+          selectedSkinId: undefined,
+          totalXp: undefined,
+          weeklyXp: undefined,
+          createdAt: undefined,
+        }));
 
   const effectiveBonusCosmos =
     user && cloudReferrals
@@ -333,10 +381,15 @@ export function AccountView({
     await handleCopyReferralLink();
   };
 
-  const xp = loadXpState();
-  const levelInfo = getPlayerLevelInfo(profile ? profile.total_xp : xp.totalXp);
-  const currentAvatar = getProfileAvatarById(editingProfile ? avatarDraftId : avatarId);
-  const adLevelLocked = !isAdmin && levelInfo.level < MIN_LEVEL_FOR_ADS;
+  const xp = useMemo(() => loadXpState(), [subTab, profile?.total_xp, profile?.weekly_xp]);
+  const displayWeeklyXp = profile ? profile.weekly_xp : xp.weeklyXp;
+  const displayTotalXp = profile ? profile.total_xp : xp.totalXp;
+  const levelInfo = getPlayerLevelInfo(displayTotalXp);
+  const activeAvatarId = (user && profile?.avatar_id ? profile.avatar_id : avatarId) as ProfileAvatarId;
+  const currentAvatar = getProfileAvatarById(activeAvatarId);
+  const equippedSkin = getCosmeticSkinById(
+    user && profile?.selected_skin ? profile.selected_skin : cosmeticSkins.selectedId,
+  );
   const activeAdsCount = getActiveAdsCount(ads);
 
   const totalViews = ads.reduce((acc, ad) => acc + ad.views, 0);
@@ -349,27 +402,18 @@ export function AccountView({
 
   const handleOpenEditProfile = () => {
     setNameDraft(playerName);
-    setAvatarDraftId(avatarId);
     setEditingProfile(true);
   };
 
   const handleCancelEditProfile = () => {
     setEditingProfile(false);
     setNameDraft(playerName);
-    setAvatarDraftId(avatarId);
   };
 
   const handleConfirmProfile = () => {
     const cleaned = nameDraft.trim().slice(0, 18) || 'Joueur';
     onSavePlayerName(cleaned);
     setNameDraft(cleaned);
-    if (avatarDraftId !== avatarId) {
-      setAvatarId(avatarDraftId);
-      saveSelectedAvatarId(avatarDraftId);
-      if (user) {
-        void updateCloudProfileIdentity(user.id, { avatar_id: avatarDraftId });
-      }
-    }
     setEditingProfile(false);
     setNameSaved(true);
     window.setTimeout(() => setNameSaved(false), 1800);
@@ -469,6 +513,7 @@ export function AccountView({
         USER_CODE_KEY,
         REFERRAL_STORAGE_KEY,
         PENDING_REFERRAL_KEY,
+        COSMETIC_SKINS_KEY,
       ].forEach((k) => window.localStorage.removeItem(k));
       window.sessionStorage.clear();
     } catch {
@@ -477,17 +522,9 @@ export function AccountView({
     window.location.reload();
   };
 
-  const scrollAvatarCarousel = (direction: 'left' | 'right') => {
-    const el = avatarCarouselRef.current;
-    if (!el) return;
-    el.scrollBy({
-      left: direction === 'left' ? -220 : 220,
-      behavior: 'smooth',
-    });
-  };
-
   const tabs: Array<{ id: AccountSubTab; label: string; badge?: number; icon: typeof User }> = [
     { id: 'profil', label: 'Profil', icon: User },
+    { id: 'skins', label: 'Skins', icon: Sparkles },
     { id: 'classement', label: 'Classement', icon: Trophy },
     { id: 'publicites', label: 'Publicités', badge: ads.length, icon: Megaphone },
     { id: 'parrainage', label: 'Parrainage', badge: effectiveReferrals.length, icon: UserPlus },
@@ -496,7 +533,7 @@ export function AccountView({
 
   return (
     <div className="space-y-7">
-      {/* Header + 5 Square Option Tiles on the same row (turn yellow on tap) */}
+      {/* Header + 6 Compact Square Option Tiles on the same row */}
       <div className="space-y-4">
         <div className="flex items-center justify-between gap-3">
           <h1 className="font-editorial text-2xl sm:text-3xl font-bold text-[#FAF8F4]">
@@ -526,7 +563,7 @@ export function AccountView({
 
         {configured && !user && <AuthCard compact />}
 
-        <div className="grid grid-cols-5 gap-1.5 sm:gap-3">
+        <div className="grid grid-cols-6 gap-1 sm:gap-2.5">
           {tabs.map(({ id, label, badge, icon: Icon }) => {
             const active = subTab === id;
             return (
@@ -541,7 +578,7 @@ export function AccountView({
                   if (id !== 'publicites') setSelectedStatsAdId(null);
                 }}
                 aria-pressed={active}
-                className={`relative aspect-square rounded-xl sm:rounded-2xl border px-1 py-1.5 sm:p-2 flex flex-col items-center justify-center gap-1 sm:gap-1.5 text-center transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F2B84B] ${
+                className={`relative aspect-square rounded-lg sm:rounded-2xl border px-0.5 py-1 sm:p-2 flex flex-col items-center justify-center gap-0.5 sm:gap-1.5 text-center transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F2B84B] ${
                   active
                     ? 'bg-[#F2B84B] border-[#F2B84B] text-[#0A1826] shadow-lg shadow-[#F2B84B]/20'
                     : 'bg-[#081224]/85 border-white/12 text-[#CBD6DE] hover:border-white/25 hover:bg-white/[0.06] hover:text-[#FAF8F4]'
@@ -549,7 +586,7 @@ export function AccountView({
               >
                 {typeof badge === 'number' && badge > 0 && (
                   <span
-                    className={`absolute top-1 right-1 sm:top-1.5 sm:right-1.5 min-w-[16px] h-[16px] sm:min-w-[18px] sm:h-[18px] px-1 rounded-md font-mono-tabular text-[9px] sm:text-[10px] font-bold flex items-center justify-center ${
+                    className={`absolute top-0.5 right-0.5 sm:top-1.5 sm:right-1.5 min-w-[13px] h-[13px] sm:min-w-[17px] sm:h-[17px] px-0.5 sm:px-1 rounded font-mono-tabular text-[8px] sm:text-[10px] font-bold flex items-center justify-center leading-none ${
                       active
                         ? 'bg-[#0A1826]/18 text-[#0A1826]'
                         : 'bg-white/10 text-[#9BB0BE]'
@@ -558,8 +595,8 @@ export function AccountView({
                     {badge}
                   </span>
                 )}
-                <Icon className="w-4 h-4 sm:w-6 sm:h-6 shrink-0" aria-hidden="true" />
-                <span className="text-[9.5px] sm:text-xs font-semibold leading-none truncate max-w-full">
+                <Icon className="w-3.5 h-3.5 sm:w-5 sm:h-5 shrink-0" aria-hidden="true" />
+                <span className="text-[8px] sm:text-[11px] font-semibold leading-none truncate max-w-full">
                   {label}
                 </span>
               </button>
@@ -568,25 +605,23 @@ export function AccountView({
         </div>
       </div>
 
-      {/* SUB-TAB 1: PROFIL (Strictly user info: username, user code, level, XP — no coins or ads) */}
-      {subTab === 'profil' && (
-        <section className="rounded-2xl border border-white/10 bg-[#081224]/78 p-5 sm:p-6 space-y-6">
+      {/* SUB-TAB 1: PROFIL (kept mounted so switching back from any tab is instantaneous) */}
+      <section className={subTab === 'profil' ? 'rounded-2xl border border-white/10 bg-[#081224]/78 p-5 sm:p-6 space-y-6' : 'hidden'}>
           {/* Identity Row */}
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0 flex-1">
               <button
                 type="button"
-                onClick={() => {
-                  if (!editingProfile) handleOpenEditProfile();
-                }}
-                aria-label="Modifier l’icône de profil"
-                className="shrink-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F2B84B]"
+                onClick={() => setSubTab('skins')}
+                aria-label="Changer de profil ou de cadre dans Skins"
+                title="Personnaliser dans Skins"
+                className="shrink-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F2B84B] transition-transform hover:scale-[1.03]"
               >
                 <img
                   src={currentAvatar.src}
                   alt={currentAvatar.label}
                   referrerPolicy="no-referrer"
-                  className="h-14 w-14 rounded-2xl object-cover border-2 border-[#F2B84B]/70 shadow-md shadow-black/35"
+                  className={`h-14 w-14 rounded-2xl object-cover ${equippedSkin.avatarFrameClass}`}
                 />
               </button>
 
@@ -655,73 +690,6 @@ export function AccountView({
             )}
           </div>
 
-          {/* Profile Avatar Carousel — Hidden until user taps Modifier */}
-          {editingProfile && (
-            <div className="border-t border-white/10 pt-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-[11px] font-medium text-[#8EA5B7]">
-                  Choisir une icône ({PROFILE_AVATARS.length})
-                </p>
-                <span className="text-xs font-semibold text-[#F2B84B] truncate">
-                  {currentAvatar.label}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => scrollAvatarCarousel('left')}
-                  aria-label="Icônes précédentes"
-                  className="hidden sm:flex h-9 w-8 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-[#CBD6DE] hover:bg-white/14 hover:text-[#FAF8F4] transition-colors"
-                >
-                  <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-                </button>
-
-                <div
-                  ref={avatarCarouselRef}
-                  className="flex flex-1 items-center gap-2.5 overflow-x-auto no-scrollbar snap-x snap-mandatory py-1 px-0.5"
-                >
-                  {PROFILE_AVATARS.map((item) => {
-                    const selected = item.id === avatarDraftId;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => setAvatarDraftId(item.id)}
-                        aria-pressed={selected}
-                        aria-label={item.label}
-                        title={item.label}
-                        className={`relative h-16 w-16 sm:h-[68px] sm:w-[68px] shrink-0 snap-center overflow-hidden rounded-2xl border-2 transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F2B84B] ${
-                          selected
-                            ? 'border-[#F2B84B] ring-2 ring-[#F2B84B]/35 scale-[1.04]'
-                            : 'border-white/12 opacity-80 hover:opacity-100 hover:border-white/35'
-                        }`}
-                      >
-                        <img
-                          src={item.src}
-                          alt={item.label}
-                          loading="lazy"
-                          decoding="async"
-                          referrerPolicy="no-referrer"
-                          className="h-full w-full object-cover"
-                        />
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => scrollAvatarCarousel('right')}
-                  aria-label="Icônes suivantes"
-                  className="hidden sm:flex h-9 w-8 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-[#CBD6DE] hover:bg-white/14 hover:text-[#FAF8F4] transition-colors"
-                >
-                  <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          )}
-
           {/* User Code Row */}
           <div className="flex items-center justify-between gap-4 border-t border-white/10 pt-5">
             <div>
@@ -761,13 +729,13 @@ export function AccountView({
               <div className="px-2 sm:px-4">
                 <p className="text-[11px] text-[#8EA5B7]">XP semaine</p>
                 <p className="mt-0.5 font-mono-tabular text-xl sm:text-2xl font-bold text-[#FFE082]">
-                  {formatNum(xp.weeklyXp)}
+                  {formatNum(displayWeeklyXp)}
                 </p>
               </div>
               <div className="px-2 sm:px-4">
                 <p className="text-[11px] text-[#8EA5B7]">XP total</p>
                 <p className="mt-0.5 font-mono-tabular text-xl sm:text-2xl font-bold text-[#7DD3FC]">
-                  {formatNum(xp.totalXp)}
+                  {formatNum(displayTotalXp)}
                 </p>
               </div>
             </div>
@@ -788,11 +756,21 @@ export function AccountView({
             </div>
           </div>
         </section>
+
+      {/* SUB-TAB 2: SKINS (kept mounted after first visit so switching tabs is instantaneous) */}
+      {skinsMounted && (
+        <div className={subTab === 'skins' ? '' : 'hidden'}>
+          <SkinsShopView
+            cosmosBalance={cosmosBalance}
+            onCosmosChanged={onCosmosChanged}
+            onSkinStateChanged={setCosmeticSkins}
+          />
+        </div>
       )}
 
-      {/* SUB-TAB 2: CLASSEMENT (Semaine / Mois / Général + Votre rang épinglé) */}
-      {subTab === 'classement' && (
-        <Suspense fallback={null}>
+      {/* SUB-TAB 3: CLASSEMENT (kept mounted after first visit so switching tabs is instantaneous) */}
+      {rankingMounted && (
+        <div className={subTab === 'classement' ? '' : 'hidden'}>
           <RankingView
             stats={stats}
             playerName={playerName}
@@ -805,7 +783,7 @@ export function AccountView({
             onPlayFlappy={onPlayFlappy}
             onPlayJump={onPlayJump}
           />
-        </Suspense>
+        </div>
       )}
 
       {/* SUB-TAB 2: PUBLICITÉS (Direct centered overlay stats without opening Nouvelle publicité + hidden scrollbar) */}
@@ -843,23 +821,10 @@ export function AccountView({
                   onClick={onOpenCreateAd}
                   className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[#F2B84B] text-[#0A1826] text-xs font-bold hover:bg-[#F7C766] transition-colors whitespace-nowrap"
                 >
-                  {adLevelLocked ? (
-                    <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  ) : (
-                    <Megaphone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  )}
+                  <Megaphone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span>Nouvelle</span>
                 </button>
               </div>
-
-              {adLevelLocked && (
-                <div className="rounded-xl border border-[#F2B84B]/30 bg-[#F2B84B]/10 px-4 py-3 flex items-start gap-3">
-                  <Lock className="w-4 h-4 text-[#F2B84B] shrink-0 mt-0.5" aria-hidden="true" />
-                  <p className="text-xs text-[#E2E8F0] leading-relaxed">
-                    Les publicités se débloquent au <strong className="text-[#FFE082]">niveau {MIN_LEVEL_FOR_ADS}</strong> (vous êtes niveau {levelInfo.level}).
-                  </p>
-                </div>
-              )}
 
               {ads.length === 0 ? (
                 <div className="rounded-2xl border border-white/10 bg-[#081224]/70 px-6 py-10 text-center">
@@ -1097,7 +1062,17 @@ export function AccountView({
           </section>
 
           {effectiveReferredBy && (
-            <section className="flex items-center justify-between gap-3 rounded-2xl border border-[#34D399]/30 bg-[#34D399]/10 px-5 py-3.5">
+            <button
+              type="button"
+              onClick={() =>
+                setSelectedNetworkPlayer({
+                  userCode: effectiveReferredBy,
+                  displayName: effectiveReferredBy,
+                  contextLabel: 'Votre parrain Escale Arcadia',
+                })
+              }
+              className="w-full text-left flex items-center justify-between gap-3 rounded-2xl border border-[#34D399]/30 bg-[#34D399]/10 px-5 py-3.5 hover:border-[#34D399]/55 transition-colors"
+            >
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-[#6EE7B7]">Parrain enregistré</p>
                 <p className="mt-0.5 font-mono-tabular text-sm font-bold text-[#FAF8F4]">
@@ -1105,7 +1080,7 @@ export function AccountView({
                 </p>
               </div>
               <Check className="w-5 h-5 text-[#34D399] shrink-0" aria-hidden="true" />
-            </section>
+            </button>
           )}
 
           {/* Referred Players List */}
@@ -1126,9 +1101,28 @@ export function AccountView({
             ) : (
               <div className="divide-y divide-white/8">
                 {effectiveReferrals.map((entry) => (
-                  <div key={entry.id} className="flex items-center justify-between gap-3 px-5 py-3.5 text-xs">
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() =>
+                      setSelectedNetworkPlayer({
+                        userId: entry.referredId,
+                        userCode: entry.code,
+                        displayName: entry.name,
+                        avatarId: entry.avatarId,
+                        selectedSkinId: entry.selectedSkinId,
+                        totalXp: entry.totalXp,
+                        weeklyXp: entry.weeklyXp,
+                        createdAt: entry.createdAt,
+                        contextLabel: 'Filleul parrainé (+10 % de commission)',
+                      })
+                    }
+                    className="w-full text-left flex items-center justify-between gap-3 px-5 py-3.5 text-xs hover:bg-white/[0.04] transition-colors"
+                  >
                     <div className="min-w-0">
-                      <p className="font-semibold text-[#FAF8F4] truncate">{entry.name}</p>
+                      <p className="font-semibold text-[#FAF8F4] truncate hover:text-[#7DD3FC]">
+                        {entry.name}
+                      </p>
                       <p className="mt-0.5 font-mono-tabular text-[11px] text-[#8EA5B7]">{entry.code}</p>
                     </div>
                     <div className="text-right font-mono-tabular shrink-0">
@@ -1140,7 +1134,7 @@ export function AccountView({
                         +{formatNum(entry.commissionXp)} XP
                       </p>
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             )}
@@ -1566,6 +1560,10 @@ export function AccountView({
           />
         </Suspense>
       )}
+      <PlayerProfileModal
+        player={selectedNetworkPlayer}
+        onClose={() => setSelectedNetworkPlayer(null)}
+      />
     </div>
   );
 }

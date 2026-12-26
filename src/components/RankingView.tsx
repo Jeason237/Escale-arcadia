@@ -30,6 +30,8 @@ import {
   type CloudGameScoreRow,
   type CloudLeaderboardRow,
 } from '../lib/supabaseService';
+import { getCosmeticSkinById, loadCosmeticSkinsState } from '../skins/skinStore';
+import { PlayerProfileModal, type NetworkPlayerSeed } from './PlayerProfileModal';
 
 type RankingTab =
   | 'general'
@@ -50,6 +52,8 @@ let cachedBlocks: CloudGameScoreRow[] | null = null;
 let cachedCosmos2048: CloudGameScoreRow[] | null = null;
 let cachedSnake: CloudGameScoreRow[] | null = null;
 const cachedExtraGames: Partial<Record<'brick' | 'flappy' | 'jump', CloudGameScoreRow[]>> = {};
+const cachedTabFetchedAt: Record<string, number> = {};
+const RANKING_CACHE_TTL_MS = 20_000;
 
 interface LocalSimpleEntry {
   id: string;
@@ -71,6 +75,11 @@ function SimpleArcadeRankingTable({
   currentUserId,
   playerName,
   playerAvatarSrc,
+  playerAvatarId,
+  playerSkinId,
+  playerTotalXp,
+  playerWeeklyXp,
+  onInspectPlayer,
   onPlay,
   formatCloudStat,
   formatCloudExtra,
@@ -86,6 +95,11 @@ function SimpleArcadeRankingTable({
   currentUserId?: string;
   playerName: string;
   playerAvatarSrc: string;
+  playerAvatarId: string;
+  playerSkinId: string;
+  playerTotalXp: number;
+  playerWeeklyXp: number;
+  onInspectPlayer: (seed: NetworkPlayerSeed) => void;
   onPlay: () => void;
   formatCloudStat: (row: CloudGameScoreRow) => string;
   formatCloudExtra: (row: CloudGameScoreRow) => string;
@@ -137,11 +151,25 @@ function SimpleArcadeRankingTable({
             <tbody>
               {cloudRows.map((entry, idx) => {
                 const isMe = Boolean(currentUserId && entry.user_id === currentUserId);
-                const av = getProfileAvatarById(entry.player?.avatar_id ?? 'astronaut');
+                const av = getProfileAvatarById(entry.player?.avatar_id ?? 'origin');
+                const skin = getCosmeticSkinById(entry.player?.selected_skin);
                 return (
                   <tr
                     key={entry.id}
-                    className={`border-b border-white/6 last:border-b-0 text-sm ${
+                    onClick={() =>
+                      onInspectPlayer({
+                        userId: entry.user_id,
+                        userCode: entry.player?.user_code,
+                        displayName: entry.player?.display_name ?? 'Joueur',
+                        avatarId: entry.player?.avatar_id ?? 'origin',
+                        selectedSkinId: entry.player?.selected_skin,
+                        totalXp: entry.player?.total_xp,
+                        weeklyXp: entry.player?.weekly_xp,
+                        createdAt: entry.player?.created_at,
+                        contextLabel: `#${idx + 1} sur ${gameName} · ${formatNum(entry.score)} pts`,
+                      })
+                    }
+                    className={`border-b border-white/6 last:border-b-0 text-sm cursor-pointer hover:bg-white/[0.04] transition-colors ${
                       isMe || idx === 0 ? rowBgClass : ''
                     }`}
                   >
@@ -149,12 +177,29 @@ function SimpleArcadeRankingTable({
                       #{idx + 1}
                     </td>
                     <td className="py-3 px-4 font-medium text-[#FAF8F4] max-w-[160px]">
-                      <div className="flex items-center gap-2 min-w-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onInspectPlayer({
+                            userId: entry.user_id,
+                            userCode: entry.player?.user_code,
+                            displayName: entry.player?.display_name ?? 'Joueur',
+                            avatarId: entry.player?.avatar_id ?? 'origin',
+                            selectedSkinId: entry.player?.selected_skin,
+                            totalXp: entry.player?.total_xp,
+                            weeklyXp: entry.player?.weekly_xp,
+                            createdAt: entry.player?.created_at,
+                            contextLabel: `#${idx + 1} sur ${gameName} · ${formatNum(entry.score)} pts`,
+                          });
+                        }}
+                        className="flex items-center gap-2 min-w-0 w-full text-left hover:text-[#7DD3FC] transition-colors"
+                      >
                         <img
                           src={av.src}
                           alt=""
                           referrerPolicy="no-referrer"
-                          className="h-6 w-6 rounded-md object-cover border border-white/15 shrink-0"
+                          className={`h-6 w-6 rounded-md object-cover shrink-0 ${skin.avatarFrameClass}`}
                         />
                         <span className="truncate">
                           {entry.player?.display_name ?? 'Joueur'}
@@ -162,7 +207,7 @@ function SimpleArcadeRankingTable({
                             <span className={`ml-1 text-xs font-normal ${accentClass}`}>(vous)</span>
                           )}
                         </span>
-                      </div>
+                      </button>
                     </td>
                     <td className="py-3 px-4 font-mono-tabular font-bold text-[#FAF8F4]">
                       {formatNum(entry.score)}
@@ -224,21 +269,45 @@ function SimpleArcadeRankingTable({
             {localRows.map((entry, idx) => (
               <tr
                 key={entry.id}
-                className={`border-b border-white/6 last:border-b-0 text-sm ${
+                onClick={() =>
+                  onInspectPlayer({
+                    displayName: playerName,
+                    avatarId: playerAvatarId,
+                    selectedSkinId: playerSkinId,
+                    totalXp: playerTotalXp,
+                    weeklyXp: playerWeeklyXp,
+                    contextLabel: `#${idx + 1} sur ${gameName} · ${formatNum(entry.score)} pts`,
+                  })
+                }
+                className={`border-b border-white/6 last:border-b-0 text-sm cursor-pointer hover:bg-white/[0.04] transition-colors ${
                   idx === 0 ? rowBgClass : ''
                 }`}
               >
                 <td className={`py-3 px-4 font-mono-tabular font-bold ${accentClass}`}>#{idx + 1}</td>
                 <td className="py-3 px-4 font-medium text-[#FAF8F4] max-w-[160px]">
-                  <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onInspectPlayer({
+                        displayName: playerName,
+                        avatarId: playerAvatarId,
+                        selectedSkinId: playerSkinId,
+                        totalXp: playerTotalXp,
+                        weeklyXp: playerWeeklyXp,
+                        contextLabel: `#${idx + 1} sur ${gameName} · ${formatNum(entry.score)} pts`,
+                      });
+                    }}
+                    className="flex items-center gap-2 min-w-0 w-full text-left hover:text-[#7DD3FC] transition-colors"
+                  >
                     <img
                       src={playerAvatarSrc}
                       alt=""
                       referrerPolicy="no-referrer"
-                      className="h-6 w-6 rounded-md object-cover border border-white/15 shrink-0"
+                      className={`h-6 w-6 rounded-md object-cover shrink-0 ${getCosmeticSkinById(playerSkinId).avatarFrameClass}`}
                     />
                     <span className="truncate">{playerName}</span>
-                  </div>
+                  </button>
                 </td>
                 <td className="py-3 px-4 font-mono-tabular font-bold text-[#FAF8F4]">
                   {formatNum(entry.score)}
@@ -322,6 +391,7 @@ export function RankingView({
   const { user, profile } = useAuth();
   const [activeTab, setActiveTab] = useState<RankingTab>('general');
   const [rewardsModalOpen, setRewardsModalOpen] = useState(false);
+  const [selectedPlayer, setSelectedPlayer] = useState<NetworkPlayerSeed | null>(null);
   const [avatarId, setAvatarId] = useState<ProfileAvatarId>(() => loadSelectedAvatarId());
   const [cloudGeneral, setCloudGeneral] = useState<CloudLeaderboardRow[] | null>(cachedGeneral);
   const [cloudPhare, setCloudPhare] = useState<CloudGameScoreRow[] | null>(cachedPhare);
@@ -341,41 +411,61 @@ export function RankingView({
 
   useEffect(() => {
     if (!isSupabaseConfigured) return;
+    const now = Date.now();
+    const hasFreshCache =
+      now - (cachedTabFetchedAt[activeTab] ?? 0) < RANKING_CACHE_TTL_MS &&
+      ((activeTab === 'general' && cachedGeneral !== null) ||
+        (activeTab === 'phare' && cachedPhare !== null) ||
+        (activeTab === 'surf' && cachedSurf !== null) ||
+        (activeTab === 'blocks' && cachedBlocks !== null) ||
+        (activeTab === 'cosmos2048' && cachedCosmos2048 !== null) ||
+        (activeTab === 'snake' && cachedSnake !== null) ||
+        ((activeTab === 'brick' || activeTab === 'flappy' || activeTab === 'jump') &&
+          Boolean(cachedExtraGames[activeTab])));
+    if (hasFreshCache) return;
+
     let cancelled = false;
     if (activeTab === 'general') {
       void fetchGeneralWeeklyLeaderboard(50).then((rows) => {
         cachedGeneral = rows;
+        cachedTabFetchedAt.general = Date.now();
         if (!cancelled) setCloudGeneral(rows);
       });
     } else if (activeTab === 'phare') {
       void fetchGameWeeklyLeaderboard('phare', 50).then((rows) => {
         cachedPhare = rows;
+        cachedTabFetchedAt.phare = Date.now();
         if (!cancelled) setCloudPhare(rows);
       });
     } else if (activeTab === 'surf') {
       void fetchGameWeeklyLeaderboard('surf', 50).then((rows) => {
         cachedSurf = rows;
+        cachedTabFetchedAt.surf = Date.now();
         if (!cancelled) setCloudSurf(rows);
       });
     } else if (activeTab === 'blocks') {
       void fetchGameWeeklyLeaderboard('blocks', 50).then((rows) => {
         cachedBlocks = rows;
+        cachedTabFetchedAt.blocks = Date.now();
         if (!cancelled) setCloudBlocks(rows);
       });
     } else if (activeTab === 'cosmos2048') {
       void fetchGameWeeklyLeaderboard('cosmos2048', 50).then((rows) => {
         cachedCosmos2048 = rows;
+        cachedTabFetchedAt.cosmos2048 = Date.now();
         if (!cancelled) setCloudCosmos2048(rows);
       });
     } else if (activeTab === 'snake') {
       void fetchGameWeeklyLeaderboard('snake', 50).then((rows) => {
         cachedSnake = rows;
+        cachedTabFetchedAt.snake = Date.now();
         if (!cancelled) setCloudSnake(rows);
       });
     } else {
       const gameKey = activeTab;
       void fetchGameWeeklyLeaderboard(gameKey, 50).then((rows) => {
         cachedExtraGames[gameKey] = rows;
+        cachedTabFetchedAt[gameKey] = Date.now();
         if (!cancelled) setCloudExtra((prev) => ({ ...prev, [gameKey]: rows }));
       });
     }
@@ -407,7 +497,13 @@ export function RankingView({
     [activeTab],
   );
   const { xp, surfSave, blocksSave, cosmos2048Save, snakeSave, brickSave, flappySave, jumpSave } = localSaves;
-  const playerAvatar = getProfileAvatarById(avatarId);
+  const localSkins = loadCosmeticSkinsState();
+  const effectiveAvatarId = (user && profile?.avatar_id ? profile.avatar_id : avatarId) as ProfileAvatarId;
+  const effectiveSkinId = user && profile?.selected_skin ? profile.selected_skin : localSkins.selectedId;
+  const playerAvatar = getProfileAvatarById(effectiveAvatarId);
+  const playerSkin = getCosmeticSkinById(effectiveSkinId);
+  const effectiveTotalXp = profile ? profile.total_xp : xp.totalXp;
+  const effectiveWeeklyXp = profile ? profile.weekly_xp : xp.weeklyXp;
   const weekLabel = getCurrentWeekLabel();
   const daysLeft = getDaysUntilWeekReset();
   const weekStartMs = getCurrentWeekBounds().start.getTime();
@@ -653,9 +749,26 @@ export function RankingView({
       </section>
 
       {/* PINNED "VOTRE POSITION" CARD — Line 1: Votre position · Line 2: #rang + nom + meilleur score */}
-      <section
-        aria-label="Votre position cette semaine"
-        className="rounded-2xl border border-[#F2B84B]/40 bg-gradient-to-r from-[#F2B84B]/14 via-[#0B172B]/90 to-[#38BDF8]/10 px-4 py-3.5 sm:px-5 sm:py-4 shadow-lg shadow-black/25"
+      <button
+        type="button"
+        onClick={() =>
+          setSelectedPlayer({
+            userId: user?.id,
+            userCode: profile?.user_code,
+            displayName: playerName,
+            avatarId: effectiveAvatarId,
+            selectedSkinId: effectiveSkinId,
+            totalXp: effectiveTotalXp,
+            weeklyXp: effectiveWeeklyXp,
+            createdAt: profile?.created_at,
+            contextLabel:
+              myRankNumber > 0
+                ? `Votre rang : #${myRankNumber} (${tabMeta[activeTab].title})`
+                : undefined,
+          })
+        }
+        aria-label="Ouvrir votre carte de profil réseau"
+        className="w-full text-left rounded-2xl border border-[#F2B84B]/40 bg-gradient-to-r from-[#F2B84B]/14 via-[#0B172B]/90 to-[#38BDF8]/10 px-4 py-3.5 sm:px-5 sm:py-4 shadow-lg shadow-black/25 hover:border-[#F2B84B]/70 transition-colors"
       >
         <div className="flex items-center gap-1.5 whitespace-nowrap">
           <Award className="w-3.5 h-3.5 text-[#F2B84B] shrink-0" aria-hidden="true" />
@@ -673,7 +786,7 @@ export function RankingView({
               src={playerAvatar.src}
               alt=""
               referrerPolicy="no-referrer"
-              className="h-8 w-8 rounded-lg object-cover border border-[#F2B84B]/50 shrink-0"
+              className={`h-8 w-8 rounded-lg object-cover shrink-0 ${playerSkin.avatarFrameClass}`}
             />
             <span className="font-editorial text-base sm:text-lg font-bold text-[#FAF8F4] truncate">
               {playerName}
@@ -685,7 +798,7 @@ export function RankingView({
             <span>{pinnedValueLabel}</span>
           </div>
         </div>
-      </section>
+      </button>
 
       {/* TAB 1: GÉNÉRAL SEMAINE (Plateforme) */}
       {activeTab === 'general' && (
@@ -715,10 +828,24 @@ export function RankingView({
                       cloudGeneral.map((row, idx) => {
                         const isMe = Boolean(user && row.id === user.id);
                         const av = getProfileAvatarById(row.avatar_id);
+                        const skin = getCosmeticSkinById(row.selected_skin);
+                        const openRowProfile = () =>
+                          setSelectedPlayer({
+                            userId: row.id,
+                            userCode: row.user_code,
+                            displayName: row.display_name,
+                            avatarId: row.avatar_id,
+                            selectedSkinId: row.selected_skin,
+                            totalXp: row.total_xp,
+                            weeklyXp: row.weekly_xp,
+                            createdAt: row.created_at,
+                            contextLabel: `#${idx + 1} classement général · ${formatNum(row.weekly_xp)} XP sem.`,
+                          });
                         return (
                           <tr
                             key={row.id}
-                            className={`border-b border-white/6 last:border-b-0 text-sm ${
+                            onClick={openRowProfile}
+                            className={`border-b border-white/6 last:border-b-0 text-sm cursor-pointer hover:bg-white/[0.04] transition-colors ${
                               isMe ? 'bg-[#F2B84B]/[0.08]' : ''
                             }`}
                           >
@@ -726,12 +853,19 @@ export function RankingView({
                               #{idx + 1}
                             </td>
                             <td className="py-3 px-4 font-semibold text-[#FAF8F4] max-w-[190px]">
-                              <div className="flex items-center gap-2 min-w-0">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openRowProfile();
+                                }}
+                                className="flex items-center gap-2 min-w-0 w-full text-left hover:text-[#FFE082] transition-colors"
+                              >
                                 <img
                                   src={av.src}
                                   alt=""
                                   referrerPolicy="no-referrer"
-                                  className="h-6 w-6 rounded-md object-cover border border-white/15 shrink-0"
+                                  className={`h-6 w-6 rounded-md object-cover shrink-0 ${skin.avatarFrameClass}`}
                                 />
                                 <span className="truncate">
                                   {row.display_name}
@@ -741,7 +875,7 @@ export function RankingView({
                                     </span>
                                   )}
                                 </span>
-                              </div>
+                              </button>
                             </td>
                             <td className="py-3 px-4 text-xs text-[#9BB0BE] hidden sm:table-cell font-mono-tabular">
                               {row.user_code}
@@ -755,7 +889,19 @@ export function RankingView({
                     )
                   ) : (
                     <>
-                      <tr className="border-b border-white/8 bg-[#F2B84B]/[0.07] text-sm">
+                      <tr
+                        onClick={() =>
+                          setSelectedPlayer({
+                            displayName: playerName,
+                            avatarId: effectiveAvatarId,
+                            selectedSkinId: effectiveSkinId,
+                            totalXp: effectiveTotalXp,
+                            weeklyXp: effectiveWeeklyXp,
+                            contextLabel: `#1 classement général · ${formatNum(xp.weeklyXp)} XP sem.`,
+                          })
+                        }
+                        className="border-b border-white/8 bg-[#F2B84B]/[0.07] text-sm cursor-pointer hover:bg-[#F2B84B]/[0.12] transition-colors"
+                      >
                         <td className="py-3 px-4 font-mono-tabular font-bold text-[#FFE082]">#1</td>
                         <td className="py-3 px-4 font-semibold text-[#FAF8F4] max-w-[190px]">
                           <div className="flex items-center gap-2 min-w-0">
@@ -763,7 +909,7 @@ export function RankingView({
                               src={playerAvatar.src}
                               alt=""
                               referrerPolicy="no-referrer"
-                              className="h-6 w-6 rounded-md object-cover border border-[#F2B84B]/50 shrink-0"
+                              className={`h-6 w-6 rounded-md object-cover shrink-0 ${playerSkin.avatarFrameClass}`}
                             />
                             <span className="truncate">
                               {playerName}
@@ -780,7 +926,19 @@ export function RankingView({
                       </tr>
 
                       {weeklyRuns.map((run, idx) => (
-                        <tr key={run.id} className="border-b border-white/6 last:border-b-0 text-sm">
+                        <tr
+                          key={run.id}
+                          onClick={() =>
+                            setSelectedPlayer({
+                              displayName: playerName,
+                              avatarId: effectiveAvatarId,
+                              selectedSkinId: effectiveSkinId,
+                              totalXp: effectiveTotalXp,
+                              weeklyXp: effectiveWeeklyXp,
+                            })
+                          }
+                          className="border-b border-white/6 last:border-b-0 text-sm cursor-pointer hover:bg-white/[0.04] transition-colors"
+                        >
                           <td className="py-3 px-4 font-mono-tabular font-semibold text-[#9BB0BE]">
                             #{idx + 2}
                           </td>
@@ -790,7 +948,7 @@ export function RankingView({
                                 src={playerAvatar.src}
                                 alt=""
                                 referrerPolicy="no-referrer"
-                                className="h-6 w-6 rounded-md object-cover border border-white/15 shrink-0"
+                                className={`h-6 w-6 rounded-md object-cover shrink-0 ${playerSkin.avatarFrameClass}`}
                               />
                               <span className="truncate">{playerName}</span>
                             </div>
@@ -866,11 +1024,25 @@ export function RankingView({
                   <tbody>
                     {cloudPhare.map((entry, idx) => {
                       const isMe = Boolean(user && entry.user_id === user.id);
-                      const av = getProfileAvatarById(entry.player?.avatar_id ?? 'astronaut');
+                      const av = getProfileAvatarById(entry.player?.avatar_id ?? 'origin');
+                      const skin = getCosmeticSkinById(entry.player?.selected_skin);
+                      const openRowProfile = () =>
+                        setSelectedPlayer({
+                          userId: entry.user_id,
+                          userCode: entry.player?.user_code,
+                          displayName: entry.player?.display_name ?? 'Joueur',
+                          avatarId: entry.player?.avatar_id ?? 'origin',
+                          selectedSkinId: entry.player?.selected_skin,
+                          totalXp: entry.player?.total_xp,
+                          weeklyXp: entry.player?.weekly_xp,
+                          createdAt: entry.player?.created_at,
+                          contextLabel: `#${idx + 1} sur Le Phare · ${formatNum(entry.score)} pts`,
+                        });
                       return (
                         <tr
                           key={entry.id}
-                          className={`border-b border-white/6 last:border-b-0 text-sm ${
+                          onClick={openRowProfile}
+                          className={`border-b border-white/6 last:border-b-0 text-sm cursor-pointer hover:bg-white/[0.04] transition-colors ${
                             isMe || idx === 0 ? 'bg-[#F2B84B]/[0.06]' : ''
                           }`}
                         >
@@ -878,12 +1050,19 @@ export function RankingView({
                             #{idx + 1}
                           </td>
                           <td className="py-3 px-4 font-medium text-[#FAF8F4] max-w-[180px]">
-                            <div className="flex items-center gap-2 min-w-0">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openRowProfile();
+                              }}
+                              className="flex items-center gap-2 min-w-0 w-full text-left hover:text-[#FFE082] transition-colors"
+                            >
                               <img
                                 src={av.src}
                                 alt=""
                                 referrerPolicy="no-referrer"
-                                className="h-6 w-6 rounded-md object-cover border border-white/15 shrink-0"
+                                className={`h-6 w-6 rounded-md object-cover shrink-0 ${skin.avatarFrameClass}`}
                               />
                               <span className="truncate">
                                 {entry.player?.display_name ?? 'Joueur'}
@@ -893,7 +1072,7 @@ export function RankingView({
                                   </span>
                                 )}
                               </span>
-                            </div>
+                            </button>
                           </td>
                           <td className="py-3 px-4 text-[#8EA5B7] hidden sm:table-cell">
                             {difficultyLabel(entry.difficulty)}
@@ -940,7 +1119,17 @@ export function RankingView({
                   {stats.leaderboard.map((entry, idx) => (
                     <tr
                       key={entry.id}
-                      className={`border-b border-white/6 last:border-b-0 text-sm ${
+                      onClick={() =>
+                        setSelectedPlayer({
+                          displayName: entry.name || playerName,
+                          avatarId: effectiveAvatarId,
+                          selectedSkinId: effectiveSkinId,
+                          totalXp: effectiveTotalXp,
+                          weeklyXp: effectiveWeeklyXp,
+                          contextLabel: `#${idx + 1} sur Le Phare · ${formatNum(entry.score)} pts`,
+                        })
+                      }
+                      className={`border-b border-white/6 last:border-b-0 text-sm cursor-pointer hover:bg-white/[0.04] transition-colors ${
                         idx === 0 ? 'bg-[#F2B84B]/[0.06]' : ''
                       }`}
                     >
@@ -953,7 +1142,7 @@ export function RankingView({
                             src={playerAvatar.src}
                             alt=""
                             referrerPolicy="no-referrer"
-                            className="h-6 w-6 rounded-md object-cover border border-white/15 shrink-0"
+                            className={`h-6 w-6 rounded-md object-cover shrink-0 ${playerSkin.avatarFrameClass}`}
                           />
                           <span className="truncate">{entry.name}</span>
                         </div>
@@ -1015,11 +1204,25 @@ export function RankingView({
                   <tbody>
                     {cloudSurf.map((entry, idx) => {
                       const isMe = Boolean(user && entry.user_id === user.id);
-                      const av = getProfileAvatarById(entry.player?.avatar_id ?? 'astronaut');
+                      const av = getProfileAvatarById(entry.player?.avatar_id ?? 'origin');
+                      const skin = getCosmeticSkinById(entry.player?.selected_skin);
+                      const openRowProfile = () =>
+                        setSelectedPlayer({
+                          userId: entry.user_id,
+                          userCode: entry.player?.user_code,
+                          displayName: entry.player?.display_name ?? 'Joueur',
+                          avatarId: entry.player?.avatar_id ?? 'origin',
+                          selectedSkinId: entry.player?.selected_skin,
+                          totalXp: entry.player?.total_xp,
+                          weeklyXp: entry.player?.weekly_xp,
+                          createdAt: entry.player?.created_at,
+                          contextLabel: `#${idx + 1} sur Marée Vive · ${formatNum(entry.distance)} m`,
+                        });
                       return (
                         <tr
                           key={entry.id}
-                          className={`border-b border-white/6 last:border-b-0 text-sm ${
+                          onClick={openRowProfile}
+                          className={`border-b border-white/6 last:border-b-0 text-sm cursor-pointer hover:bg-white/[0.04] transition-colors ${
                             isMe || idx === 0 ? 'bg-[#38BDF8]/[0.06]' : ''
                           }`}
                         >
@@ -1027,12 +1230,19 @@ export function RankingView({
                             #{idx + 1}
                           </td>
                           <td className="py-3 px-4 font-medium text-[#FAF8F4] max-w-[160px]">
-                            <div className="flex items-center gap-2 min-w-0">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openRowProfile();
+                              }}
+                              className="flex items-center gap-2 min-w-0 w-full text-left hover:text-[#7DD3FC] transition-colors"
+                            >
                               <img
                                 src={av.src}
                                 alt=""
                                 referrerPolicy="no-referrer"
-                                className="h-6 w-6 rounded-md object-cover border border-white/15 shrink-0"
+                                className={`h-6 w-6 rounded-md object-cover shrink-0 ${skin.avatarFrameClass}`}
                               />
                               <span className="truncate">
                                 {entry.player?.display_name ?? 'Joueur'}
@@ -1042,7 +1252,7 @@ export function RankingView({
                                   </span>
                                 )}
                               </span>
-                            </div>
+                            </button>
                           </td>
                           <td className="py-3 px-4 font-mono-tabular font-bold text-[#FAF8F4]">
                             {formatNum(entry.distance)} m
@@ -1098,7 +1308,17 @@ export function RankingView({
                   {surfSave.leaderboard.map((entry, idx) => (
                     <tr
                       key={entry.id}
-                      className={`border-b border-white/6 last:border-b-0 text-sm ${
+                      onClick={() =>
+                        setSelectedPlayer({
+                          displayName: playerName,
+                          avatarId: effectiveAvatarId,
+                          selectedSkinId: effectiveSkinId,
+                          totalXp: effectiveTotalXp,
+                          weeklyXp: effectiveWeeklyXp,
+                          contextLabel: `#${idx + 1} sur Marée Vive · ${formatNum(entry.distance)} m`,
+                        })
+                      }
+                      className={`border-b border-white/6 last:border-b-0 text-sm cursor-pointer hover:bg-white/[0.04] transition-colors ${
                         idx === 0 ? 'bg-[#38BDF8]/[0.06]' : ''
                       }`}
                     >
@@ -1111,7 +1331,7 @@ export function RankingView({
                             src={playerAvatar.src}
                             alt=""
                             referrerPolicy="no-referrer"
-                            className="h-6 w-6 rounded-md object-cover border border-white/15 shrink-0"
+                            className={`h-6 w-6 rounded-md object-cover shrink-0 ${playerSkin.avatarFrameClass}`}
                           />
                           <span className="truncate">{playerName}</span>
                         </div>
@@ -1178,11 +1398,25 @@ export function RankingView({
                   <tbody>
                     {cloudBlocks.map((entry, idx) => {
                       const isMe = Boolean(user && entry.user_id === user.id);
-                      const av = getProfileAvatarById(entry.player?.avatar_id ?? 'astronaut');
+                      const av = getProfileAvatarById(entry.player?.avatar_id ?? 'origin');
+                      const skin = getCosmeticSkinById(entry.player?.selected_skin);
+                      const openRowProfile = () =>
+                        setSelectedPlayer({
+                          userId: entry.user_id,
+                          userCode: entry.player?.user_code,
+                          displayName: entry.player?.display_name ?? 'Joueur',
+                          avatarId: entry.player?.avatar_id ?? 'origin',
+                          selectedSkinId: entry.player?.selected_skin,
+                          totalXp: entry.player?.total_xp,
+                          weeklyXp: entry.player?.weekly_xp,
+                          createdAt: entry.player?.created_at,
+                          contextLabel: `#${idx + 1} sur Blocs Cosmos · ${formatNum(entry.score)} pts`,
+                        });
                       return (
                         <tr
                           key={entry.id}
-                          className={`border-b border-white/6 last:border-b-0 text-sm ${
+                          onClick={openRowProfile}
+                          className={`border-b border-white/6 last:border-b-0 text-sm cursor-pointer hover:bg-white/[0.04] transition-colors ${
                             isMe || idx === 0 ? 'bg-[#A78BFA]/[0.08]' : ''
                           }`}
                         >
@@ -1190,12 +1424,19 @@ export function RankingView({
                             #{idx + 1}
                           </td>
                           <td className="py-3 px-4 font-medium text-[#FAF8F4] max-w-[160px]">
-                            <div className="flex items-center gap-2 min-w-0">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openRowProfile();
+                              }}
+                              className="flex items-center gap-2 min-w-0 w-full text-left hover:text-[#C4B5FD] transition-colors"
+                            >
                               <img
                                 src={av.src}
                                 alt=""
                                 referrerPolicy="no-referrer"
-                                className="h-6 w-6 rounded-md object-cover border border-white/15 shrink-0"
+                                className={`h-6 w-6 rounded-md object-cover shrink-0 ${skin.avatarFrameClass}`}
                               />
                               <span className="truncate">
                                 {entry.player?.display_name ?? 'Joueur'}
@@ -1205,7 +1446,7 @@ export function RankingView({
                                   </span>
                                 )}
                               </span>
-                            </div>
+                            </button>
                           </td>
                           <td className="py-3 px-4 font-mono-tabular font-bold text-[#FAF8F4]">
                             {formatNum(entry.score)}
@@ -1261,7 +1502,17 @@ export function RankingView({
                   {blocksSave.leaderboard.map((entry, idx) => (
                     <tr
                       key={entry.id}
-                      className={`border-b border-white/6 last:border-b-0 text-sm ${
+                      onClick={() =>
+                        setSelectedPlayer({
+                          displayName: playerName,
+                          avatarId: effectiveAvatarId,
+                          selectedSkinId: effectiveSkinId,
+                          totalXp: effectiveTotalXp,
+                          weeklyXp: effectiveWeeklyXp,
+                          contextLabel: `#${idx + 1} sur Blocs Cosmos · ${formatNum(entry.score)} pts`,
+                        })
+                      }
+                      className={`border-b border-white/6 last:border-b-0 text-sm cursor-pointer hover:bg-white/[0.04] transition-colors ${
                         idx === 0 ? 'bg-[#A78BFA]/[0.08]' : ''
                       }`}
                     >
@@ -1274,7 +1525,7 @@ export function RankingView({
                             src={playerAvatar.src}
                             alt=""
                             referrerPolicy="no-referrer"
-                            className="h-6 w-6 rounded-md object-cover border border-white/15 shrink-0"
+                            className={`h-6 w-6 rounded-md object-cover shrink-0 ${playerSkin.avatarFrameClass}`}
                           />
                           <span className="truncate">{playerName}</span>
                         </div>
@@ -1341,11 +1592,25 @@ export function RankingView({
                   <tbody>
                     {cloudCosmos2048.map((entry, idx) => {
                       const isMe = Boolean(user && entry.user_id === user.id);
-                      const av = getProfileAvatarById(entry.player?.avatar_id ?? 'astronaut');
+                      const av = getProfileAvatarById(entry.player?.avatar_id ?? 'origin');
+                      const skin = getCosmeticSkinById(entry.player?.selected_skin);
+                      const openRowProfile = () =>
+                        setSelectedPlayer({
+                          userId: entry.user_id,
+                          userCode: entry.player?.user_code,
+                          displayName: entry.player?.display_name ?? 'Joueur',
+                          avatarId: entry.player?.avatar_id ?? 'origin',
+                          selectedSkinId: entry.player?.selected_skin,
+                          totalXp: entry.player?.total_xp,
+                          weeklyXp: entry.player?.weekly_xp,
+                          createdAt: entry.player?.created_at,
+                          contextLabel: `#${idx + 1} sur 2048 Cosmos · ${formatNum(entry.score)} pts`,
+                        });
                       return (
                         <tr
                           key={entry.id}
-                          className={`border-b border-white/6 last:border-b-0 text-sm ${
+                          onClick={openRowProfile}
+                          className={`border-b border-white/6 last:border-b-0 text-sm cursor-pointer hover:bg-white/[0.04] transition-colors ${
                             isMe || idx === 0 ? 'bg-[#38BDF8]/[0.08]' : ''
                           }`}
                         >
@@ -1353,12 +1618,19 @@ export function RankingView({
                             #{idx + 1}
                           </td>
                           <td className="py-3 px-4 font-medium text-[#FAF8F4] max-w-[160px]">
-                            <div className="flex items-center gap-2 min-w-0">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openRowProfile();
+                              }}
+                              className="flex items-center gap-2 min-w-0 w-full text-left hover:text-[#7DD3FC] transition-colors"
+                            >
                               <img
                                 src={av.src}
                                 alt=""
                                 referrerPolicy="no-referrer"
-                                className="h-6 w-6 rounded-md object-cover border border-white/15 shrink-0"
+                                className={`h-6 w-6 rounded-md object-cover shrink-0 ${skin.avatarFrameClass}`}
                               />
                               <span className="truncate">
                                 {entry.player?.display_name ?? 'Joueur'}
@@ -1366,7 +1638,7 @@ export function RankingView({
                                   <span className="ml-1 text-xs font-normal text-[#7DD3FC]">(vous)</span>
                                 )}
                               </span>
-                            </div>
+                            </button>
                           </td>
                           <td className="py-3 px-4 font-mono-tabular font-bold text-[#FAF8F4]">
                             {formatNum(entry.score)}
@@ -1422,7 +1694,17 @@ export function RankingView({
                   {cosmos2048Save.leaderboard.map((entry, idx) => (
                     <tr
                       key={entry.id}
-                      className={`border-b border-white/6 last:border-b-0 text-sm ${
+                      onClick={() =>
+                        setSelectedPlayer({
+                          displayName: playerName,
+                          avatarId: effectiveAvatarId,
+                          selectedSkinId: effectiveSkinId,
+                          totalXp: effectiveTotalXp,
+                          weeklyXp: effectiveWeeklyXp,
+                          contextLabel: `#${idx + 1} sur 2048 Cosmos · ${formatNum(entry.score)} pts`,
+                        })
+                      }
+                      className={`border-b border-white/6 last:border-b-0 text-sm cursor-pointer hover:bg-white/[0.04] transition-colors ${
                         idx === 0 ? 'bg-[#38BDF8]/[0.08]' : ''
                       }`}
                     >
@@ -1435,7 +1717,7 @@ export function RankingView({
                             src={playerAvatar.src}
                             alt=""
                             referrerPolicy="no-referrer"
-                            className="h-6 w-6 rounded-md object-cover border border-white/15 shrink-0"
+                            className={`h-6 w-6 rounded-md object-cover shrink-0 ${playerSkin.avatarFrameClass}`}
                           />
                           <span className="truncate">{playerName}</span>
                         </div>
@@ -1502,11 +1784,25 @@ export function RankingView({
                   <tbody>
                     {cloudSnake.map((entry, idx) => {
                       const isMe = Boolean(user && entry.user_id === user.id);
-                      const av = getProfileAvatarById(entry.player?.avatar_id ?? 'astronaut');
+                      const av = getProfileAvatarById(entry.player?.avatar_id ?? 'origin');
+                      const skin = getCosmeticSkinById(entry.player?.selected_skin);
+                      const openRowProfile = () =>
+                        setSelectedPlayer({
+                          userId: entry.user_id,
+                          userCode: entry.player?.user_code,
+                          displayName: entry.player?.display_name ?? 'Joueur',
+                          avatarId: entry.player?.avatar_id ?? 'origin',
+                          selectedSkinId: entry.player?.selected_skin,
+                          totalXp: entry.player?.total_xp,
+                          weeklyXp: entry.player?.weekly_xp,
+                          createdAt: entry.player?.created_at,
+                          contextLabel: `#${idx + 1} sur Snake Nebula · ${formatNum(entry.score)} pts`,
+                        });
                       return (
                         <tr
                           key={entry.id}
-                          className={`border-b border-white/6 last:border-b-0 text-sm ${
+                          onClick={openRowProfile}
+                          className={`border-b border-white/6 last:border-b-0 text-sm cursor-pointer hover:bg-white/[0.04] transition-colors ${
                             isMe || idx === 0 ? 'bg-[#34D399]/[0.08]' : ''
                           }`}
                         >
@@ -1514,12 +1810,19 @@ export function RankingView({
                             #{idx + 1}
                           </td>
                           <td className="py-3 px-4 font-medium text-[#FAF8F4] max-w-[160px]">
-                            <div className="flex items-center gap-2 min-w-0">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openRowProfile();
+                              }}
+                              className="flex items-center gap-2 min-w-0 w-full text-left hover:text-[#6EE7B7] transition-colors"
+                            >
                               <img
                                 src={av.src}
                                 alt=""
                                 referrerPolicy="no-referrer"
-                                className="h-6 w-6 rounded-md object-cover border border-white/15 shrink-0"
+                                className={`h-6 w-6 rounded-md object-cover shrink-0 ${skin.avatarFrameClass}`}
                               />
                               <span className="truncate">
                                 {entry.player?.display_name ?? 'Joueur'}
@@ -1527,7 +1830,7 @@ export function RankingView({
                                   <span className="ml-1 text-xs font-normal text-[#6EE7B7]">(vous)</span>
                                 )}
                               </span>
-                            </div>
+                            </button>
                           </td>
                           <td className="py-3 px-4 font-mono-tabular font-bold text-[#FAF8F4]">
                             {formatNum(entry.score)}
@@ -1583,7 +1886,17 @@ export function RankingView({
                   {snakeSave.leaderboard.map((entry, idx) => (
                     <tr
                       key={entry.id}
-                      className={`border-b border-white/6 last:border-b-0 text-sm ${
+                      onClick={() =>
+                        setSelectedPlayer({
+                          displayName: playerName,
+                          avatarId: effectiveAvatarId,
+                          selectedSkinId: effectiveSkinId,
+                          totalXp: effectiveTotalXp,
+                          weeklyXp: effectiveWeeklyXp,
+                          contextLabel: `#${idx + 1} sur Snake Nebula · ${formatNum(entry.score)} pts`,
+                        })
+                      }
+                      className={`border-b border-white/6 last:border-b-0 text-sm cursor-pointer hover:bg-white/[0.04] transition-colors ${
                         idx === 0 ? 'bg-[#34D399]/[0.08]' : ''
                       }`}
                     >
@@ -1596,7 +1909,7 @@ export function RankingView({
                             src={playerAvatar.src}
                             alt=""
                             referrerPolicy="no-referrer"
-                            className="h-6 w-6 rounded-md object-cover border border-white/15 shrink-0"
+                            className={`h-6 w-6 rounded-md object-cover shrink-0 ${playerSkin.avatarFrameClass}`}
                           />
                           <span className="truncate">{playerName}</span>
                         </div>
@@ -1641,6 +1954,11 @@ export function RankingView({
           currentUserId={user?.id}
           playerName={playerName}
           playerAvatarSrc={playerAvatar.src}
+          playerAvatarId={effectiveAvatarId}
+          playerSkinId={effectiveSkinId}
+          playerTotalXp={effectiveTotalXp}
+          playerWeeklyXp={effectiveWeeklyXp}
+          onInspectPlayer={setSelectedPlayer}
           onPlay={onPlayBrick}
           formatCloudStat={(r) => `Vague ${r.night}`}
           formatCloudExtra={(r) => formatNum(r.coins)}
@@ -1666,6 +1984,11 @@ export function RankingView({
           currentUserId={user?.id}
           playerName={playerName}
           playerAvatarSrc={playerAvatar.src}
+          playerAvatarId={effectiveAvatarId}
+          playerSkinId={effectiveSkinId}
+          playerTotalXp={effectiveTotalXp}
+          playerWeeklyXp={effectiveWeeklyXp}
+          onInspectPlayer={setSelectedPlayer}
           onPlay={onPlayFlappy}
           formatCloudStat={(r) => `${r.night}`}
           formatCloudExtra={(r) => `${r.coins}`}
@@ -1691,6 +2014,11 @@ export function RankingView({
           currentUserId={user?.id}
           playerName={playerName}
           playerAvatarSrc={playerAvatar.src}
+          playerAvatarId={effectiveAvatarId}
+          playerSkinId={effectiveSkinId}
+          playerTotalXp={effectiveTotalXp}
+          playerWeeklyXp={effectiveWeeklyXp}
+          onInspectPlayer={setSelectedPlayer}
           onPlay={onPlayJump}
           formatCloudStat={(r) => `${formatNum(r.night)} m`}
           formatCloudExtra={(r) => `${r.coins}`}
@@ -1750,7 +2078,7 @@ export function RankingView({
                   </div>
                   <div className="inline-flex items-center gap-1.5 font-mono-tabular text-base font-extrabold text-[#7DD3FC] shrink-0">
                     <CosmosCoin size={16} />
-                    <span>2 100</span>
+                    <span>4 200</span>
                   </div>
                 </div>
 
@@ -1763,7 +2091,7 @@ export function RankingView({
                   </div>
                   <div className="inline-flex items-center gap-1.5 font-mono-tabular text-base font-extrabold text-[#F2B84B] shrink-0">
                     <CosmosCoin size={16} />
-                    <span>3 000</span>
+                    <span>6 000</span>
                   </div>
                 </div>
               </div>
@@ -1779,6 +2107,10 @@ export function RankingView({
           </div>,
           document.body,
         )}
+      <PlayerProfileModal
+        player={selectedPlayer}
+        onClose={() => setSelectedPlayer(null)}
+      />
     </div>
   );
 }

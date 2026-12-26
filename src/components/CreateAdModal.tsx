@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ChangeEvent, FormEvent } from 'react';
-import { AlertCircle, BarChart3, Calendar, Eye, ImagePlus, Lock, Megaphone, Trash2, X } from 'lucide-react';
+import { AlertCircle, BarChart3, Calendar, Eye, ImagePlus, Megaphone, Trash2, X } from 'lucide-react';
 import {
   AD_BUTTON_META,
   AD_MAX_DESCRIPTION,
   AD_MAX_TITLE,
+  COSMOS_PER_VIEW,
   MAX_ACTIVE_ADS,
-  MIN_LEVEL_FOR_ADS,
-  VIEWS_PER_COSMOS,
   computeAdCampaignCost,
   deletePromotedAd,
   estimateDataUrlBytes,
@@ -27,7 +26,6 @@ import {
   type PromotedAd,
 } from '../ads/adStore';
 import { pushNotification } from '../game/notificationsStore';
-import { getPlayerLevelInfo, loadXpState } from '../game/xpStore';
 import { useAuth } from '../contexts/AuthContext';
 import {
   createCloudAdCampaign,
@@ -48,7 +46,7 @@ interface CreateAdModalProps {
 }
 
 const BUTTON_TYPES: AdButtonType[] = ['whatsapp', 'website', 'app', 'social'];
-const VIEWS_PER_DAY_PRESETS = [1000, 2000, 3000, 4000, 5000, 10000];
+const VIEWS_PER_DAY_PRESETS = [20, 50, 100, 200, 500, 1000];
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function statusLabel(status: 'active' | 'completed' | 'expired'): { text: string; className: string } {
@@ -82,7 +80,7 @@ export function CreateAdModal({
 
   // Pricing configuration: manual days + preset views per day
   const [durationDaysInput, setDurationDaysInput] = useState<string>('1');
-  const [viewsPerDay, setViewsPerDay] = useState<number>(1000);
+  const [viewsPerDay, setViewsPerDay] = useState<number>(100);
 
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [successMsg, setSuccessMsg] = useState<string>('');
@@ -109,9 +107,6 @@ export function CreateAdModal({
 
   const statsAd = statsAdId ? ads.find((a) => a.id === statsAdId) ?? null : null;
 
-  const xp = loadXpState();
-  const levelInfo = getPlayerLevelInfo(xp.totalXp);
-  const levelLocked = !isAdmin && levelInfo.level < MIN_LEVEL_FOR_ADS;
   const activeAdsCount = getActiveAdsCount(ads);
   const activeLimitReached = !isAdmin && activeAdsCount >= MAX_ACTIVE_ADS;
 
@@ -150,13 +145,6 @@ export function CreateAdModal({
     setErrorMsg('');
     setImageError('');
     setSuccessMsg('');
-
-    if (levelLocked) {
-      setErrorMsg(
-        `Les publicités se débloquent à partir du niveau ${MIN_LEVEL_FOR_ADS} (niveau actuel : ${levelInfo.level}).`,
-      );
-      return;
-    }
 
     if (activeLimitReached) {
       setShowActiveLimitPopup(true);
@@ -420,19 +408,6 @@ export function CreateAdModal({
           {/* Scrollable Body — Hidden scrollbar (.no-scrollbar) */}
           <div className="flex-1 overflow-y-auto no-scrollbar overscroll-contain p-4 sm:p-5">
             <form onSubmit={handleSubmit} noValidate className="space-y-6">
-              {levelLocked && (
-                <div className="rounded-xl border border-[#F2B84B]/35 bg-[#F2B84B]/10 p-3.5 flex items-start gap-3">
-                  <Lock className="w-4 h-4 text-[#F2B84B] shrink-0 mt-0.5" aria-hidden="true" />
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-[#FFE082]">
-                      Débloqué au niveau {MIN_LEVEL_FOR_ADS} · Niveau actuel : {levelInfo.level}
-                    </p>
-                    <p className="mt-0.5 text-[11px] leading-relaxed text-[#DDE6EE]">
-                      Jouez aux différents jeux de la plateforme pour cumuler de l’XP, atteindre le niveau {MIN_LEVEL_FOR_ADS} et lancer votre première publicité.
-                    </p>
-                  </div>
-                </div>
-              )}
 
                 {/* 1. Contenu */}
                 <div className="space-y-3">
@@ -596,7 +571,7 @@ export function CreateAdModal({
                       <span>3. Budget &amp; durée</span>
                     </h3>
                     <span className="text-[11px] font-mono-tabular text-[#8EA5B7]">
-                      1 Cosmos = {VIEWS_PER_COSMOS} vues
+                      1 vue = {COSMOS_PER_VIEW} Cosmos
                     </span>
                   </div>
 
@@ -712,7 +687,7 @@ export function CreateAdModal({
                   </button>
                   <button
                     type="submit"
-                    disabled={submitting || levelLocked || (!activeLimitReached && (!canAfford || !isDaysValid))}
+                    disabled={submitting || (!activeLimitReached && (!canAfford || !isDaysValid))}
                     className="flex-1 inline-flex items-center justify-center min-h-[44px] px-4 rounded-xl bg-gradient-to-r from-[#FFE082] via-[#FFC266] to-[#FF9F7F] text-[#1A120A] text-xs sm:text-sm font-bold disabled:opacity-45 hover:brightness-105 active:scale-[0.99] transition-all whitespace-nowrap"
                   >
                     {submitting ? 'Publication…' : 'Promouvoir'}

@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   user_code TEXT NOT NULL UNIQUE CHECK (user_code ~ '^EA-\d{4,6}$'),
   display_name TEXT NOT NULL DEFAULT 'Joueur' CHECK (char_length(display_name) BETWEEN 1 AND 18),
-  avatar_id TEXT NOT NULL DEFAULT 'astronaut' CHECK (avatar_id ~ '^[a-z0-9_-]{1,24}$'),
+  avatar_id TEXT NOT NULL DEFAULT 'origin' CHECK (avatar_id ~ '^[a-z0-9_-]{1,24}$'),
   cosmos_balance INTEGER NOT NULL DEFAULT 0 CHECK (cosmos_balance >= 0),
   total_xp INTEGER NOT NULL DEFAULT 0 CHECK (total_xp >= 0),
   weekly_xp INTEGER NOT NULL DEFAULT 0 CHECK (weekly_xp >= 0),
@@ -50,12 +50,21 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   referred_by_code TEXT CHECK (referred_by_code IS NULL OR referred_by_code ~ '^EA-\d{4,6}$'),
   referred_at TIMESTAMPTZ,
   is_admin BOOLEAN NOT NULL DEFAULT false,
+  unlocked_skins TEXT[] NOT NULL DEFAULT ARRAY['classique']::text[],
+  selected_skin TEXT NOT NULL DEFAULT 'classique',
+  unlocked_avatars TEXT[] NOT NULL DEFAULT ARRAY['origin']::text[],
+  is_chat_banned BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- Safe idempotent migration for existing databases
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS unlocked_skins TEXT[] NOT NULL DEFAULT ARRAY['classique']::text[];
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS selected_skin TEXT NOT NULL DEFAULT 'classique';
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS unlocked_avatars TEXT[] NOT NULL DEFAULT ARRAY['origin']::text[];
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS is_chat_banned BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE public.profiles ALTER COLUMN avatar_id SET DEFAULT 'origin';
 
 -- Helper: verify owner/admin strictly server-side
 CREATE OR REPLACE FUNCTION public.is_admin()
@@ -84,7 +93,8 @@ SELECT
   avatar_id,
   total_xp,
   CASE WHEN week_key = public.current_iso_week_key() THEN weekly_xp ELSE 0 END AS weekly_xp,
-  created_at
+  created_at,
+  selected_skin
 FROM public.profiles;
 
 GRANT SELECT ON public.public_profiles TO anon, authenticated;
@@ -103,13 +113,18 @@ BEGIN
   END IF;
 
   IF NEW.user_code IS DISTINCT FROM OLD.user_code
+     OR NEW.avatar_id IS DISTINCT FROM OLD.avatar_id
      OR NEW.cosmos_balance IS DISTINCT FROM OLD.cosmos_balance
      OR NEW.total_xp IS DISTINCT FROM OLD.total_xp
      OR NEW.weekly_xp IS DISTINCT FROM OLD.weekly_xp
      OR NEW.week_key IS DISTINCT FROM OLD.week_key
      OR NEW.referred_by_code IS DISTINCT FROM OLD.referred_by_code
      OR NEW.referred_at IS DISTINCT FROM OLD.referred_at
-     OR NEW.is_admin IS DISTINCT FROM OLD.is_admin THEN
+     OR NEW.is_admin IS DISTINCT FROM OLD.is_admin
+     OR NEW.unlocked_skins IS DISTINCT FROM OLD.unlocked_skins
+     OR NEW.selected_skin IS DISTINCT FROM OLD.selected_skin
+     OR NEW.unlocked_avatars IS DISTINCT FROM OLD.unlocked_avatars
+     OR NEW.is_chat_banned IS DISTINCT FROM OLD.is_chat_banned THEN
     RAISE EXCEPTION 'Modification directe non autorisée.';
   END IF;
 
@@ -181,17 +196,15 @@ BEGIN
     v_name := 'Joueur';
   END IF;
 
-  v_avatar := lower(btrim(COALESCE(NEW.raw_user_meta_data ->> 'avatar_id', '')));
-  IF NOT (v_avatar = ANY(v_allowed_avatars)) THEN
-    v_avatar := v_allowed_avatars[1 + floor(random() * array_length(v_allowed_avatars, 1))::int];
-  END IF;
+  v_avatar := 'origin';
 
-  INSERT INTO public.profiles (id, user_code, display_name, avatar_id, is_admin)
+  INSERT INTO public.profiles (id, user_code, display_name, avatar_id, unlocked_avatars, is_admin)
   VALUES (
     NEW.id,
     public.generate_user_code(),
     v_name,
     v_avatar,
+    ARRAY['origin']::text[],
     lower(COALESCE(NEW.email, '')) = 'oppeningblague@gmail.com'
       AND NEW.email_confirmed_at IS NOT NULL
   )
@@ -350,7 +363,7 @@ DECLARE
   v_distance INTEGER := greatest(0, least(500000, COALESCE(p_distance, 0)));
   v_night INTEGER := greatest(1, least(500, COALESCE(p_night, 1)));
   v_coins INTEGER := greatest(0, least(100000, COALESCE(p_coins, 0)));
-  v_cosmos INTEGER := greatest(0, least(500, COALESCE(p_cosmos_earned, 0)));
+  v_cosmos INTEGER := greatest(0, least(2500, COALESCE(p_cosmos_earned, 0)));
   v_xp INTEGER := greatest(0, least(2500, COALESCE(p_xp_earned, 0)));
   v_diff TEXT := CASE WHEN p_difficulty IN ('calme', 'normal', 'tempete') THEN p_difficulty ELSE 'normal' END;
   v_me public.profiles%ROWTYPE;
@@ -453,7 +466,9 @@ CREATE POLICY "chat_insert_verified_own"
     auth.uid() = user_id
     AND EXISTS (
       SELECT 1 FROM public.profiles p
-      WHERE p.id = auth.uid() AND p.user_code = author_code
+      WHERE p.id = auth.uid()
+        AND p.user_code = author_code
+        AND NOT p.is_chat_banned
     )
   );
 
@@ -489,8 +504,8 @@ CREATE TABLE IF NOT EXISTS public.ads (
   target_url TEXT NOT NULL CHECK (target_url ~ '^https?://'),
   budget_cosmos INTEGER NOT NULL CHECK (budget_cosmos >= 0),
   duration_days INTEGER NOT NULL CHECK (duration_days BETWEEN 1 AND 365),
-  views_per_day INTEGER NOT NULL CHECK (views_per_day >= 100),
-  target_views INTEGER NOT NULL CHECK (target_views >= 100),
+  views_per_day INTEGER NOT NULL CHECK (views_per_day >= 20),
+  target_views INTEGER NOT NULL CHECK (target_views >= 20),
   views INTEGER NOT NULL DEFAULT 0 CHECK (views >= 0),
   clicks INTEGER NOT NULL DEFAULT 0 CHECK (clicks >= 0),
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed', 'expired')),
@@ -505,6 +520,10 @@ CREATE TABLE IF NOT EXISTS public.ads (
 ALTER TABLE public.ads ADD COLUMN IF NOT EXISTS refunded_cosmos INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE public.ads ADD COLUMN IF NOT EXISTS refund_processed BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE public.ads ADD COLUMN IF NOT EXISTS refunded_at TIMESTAMPTZ;
+ALTER TABLE public.ads DROP CONSTRAINT IF EXISTS ads_views_per_day_check;
+ALTER TABLE public.ads ADD CONSTRAINT ads_views_per_day_check CHECK (views_per_day >= 20);
+ALTER TABLE public.ads DROP CONSTRAINT IF EXISTS ads_target_views_check;
+ALTER TABLE public.ads ADD CONSTRAINT ads_target_views_check CHECK (target_views >= 20);
 
 CREATE INDEX IF NOT EXISTS idx_ads_active ON public.ads(status, expires_at DESC);
 
@@ -542,9 +561,9 @@ DECLARE
   v_is_admin BOOLEAN := false;
   v_active_count INTEGER;
   v_days INTEGER := greatest(1, least(365, COALESCE(p_duration_days, 1)));
-  v_per_day INTEGER := greatest(100, least(100000, COALESCE(p_views_per_day, 1000)));
+  v_per_day INTEGER := greatest(20, least(100000, COALESCE(p_views_per_day, 100)));
   v_total_views INTEGER := v_days * v_per_day;
-  v_cost INTEGER := greatest(10, ceil(v_total_views / 10.0)::int);
+  v_cost INTEGER := greatest(100, v_total_views * 5);
   v_ad public.ads%ROWTYPE;
 BEGIN
   IF v_uid IS NULL THEN
@@ -559,11 +578,6 @@ BEGIN
   v_is_admin := public.is_admin() OR v_me.is_admin;
 
   IF NOT v_is_admin THEN
-    -- Level 8 minimum (25,400 XP)
-    IF v_me.total_xp < 25400 THEN
-      RETURN jsonb_build_object('ok', false, 'error', 'Les publicités se débloquent au niveau 8.');
-    END IF;
-
     SELECT count(*) INTO v_active_count
     FROM public.ads
     WHERE owner_id = v_uid AND status = 'active' AND expires_at > now();
@@ -767,7 +781,7 @@ $$;
 REVOKE ALL ON FUNCTION public.process_all_expired_ad_refunds() FROM PUBLIC, anon, authenticated;
 
 -- ----------------------------------------------------------------------------
--- 6. WEEKLY REWARDS DISTRIBUTION (3,000 General + 2,100 per game)
+-- 6. WEEKLY REWARDS DISTRIBUTION (6,000 General + 4,200 per game = 39,600 Cosmos)
 -- Schedule every Monday 00:05 UTC with Supabase pg_cron or Vercel Cron.
 -- ----------------------------------------------------------------------------
 -- Idempotency table so a cron retry can never double-pay the same week
@@ -785,8 +799,8 @@ SET search_path = public
 AS $$
 DECLARE
   v_row RECORD;
-  v_general_prizes INTEGER[] := ARRAY[1500, 900, 600];
-  v_game_prizes INTEGER[] := ARRAY[1050, 630, 420];
+  v_general_prizes INTEGER[] := ARRAY[3000, 1800, 1200];
+  v_game_prizes INTEGER[] := ARRAY[2100, 1260, 840];
   v_game TEXT;
   v_idx INTEGER;
 BEGIN
@@ -1027,23 +1041,47 @@ BEGIN
     'total_users', (SELECT count(*)::int FROM public.profiles),
     'active_week_users', (SELECT count(*)::int FROM public.profiles WHERE week_key = v_week AND weekly_xp > 0),
     'total_runs', (SELECT count(*)::int FROM public.game_scores),
+    'today_runs', (SELECT count(*)::int FROM public.game_scores WHERE created_at >= date_trunc('day', now() AT TIME ZONE 'UTC')),
     'total_cosmos', (SELECT COALESCE(sum(cosmos_balance), 0)::bigint FROM public.profiles WHERE NOT is_admin),
+    'total_xp', (SELECT COALESCE(sum(total_xp), 0)::bigint FROM public.profiles WHERE NOT is_admin),
+    'total_referrals', (SELECT count(*)::int FROM public.referrals),
+    'banned_chat_users', (SELECT count(*)::int FROM public.profiles WHERE is_chat_banned = true),
+    'total_skins_unlocked', (
+      SELECT COALESCE(
+        sum(
+          greatest(0, COALESCE(array_length(unlocked_skins, 1), 1) - 1)
+          + greatest(0, COALESCE(array_length(unlocked_avatars, 1), 1) - 1)
+        ),
+        0
+      )::int
+      FROM public.profiles
+    ),
     'total_ads', (SELECT count(*)::int FROM public.ads),
     'active_ads', (SELECT count(*)::int FROM public.ads WHERE status = 'active' AND expires_at > now()),
+    'total_ad_budget_cosmos', (SELECT COALESCE(sum(budget_cosmos), 0)::bigint FROM public.ads),
     'total_ad_views', (SELECT COALESCE(sum(views), 0)::bigint FROM public.ads),
     'total_ad_clicks', (SELECT COALESCE(sum(clicks), 0)::bigint FROM public.ads),
     'total_chat_messages', (SELECT count(*)::int FROM public.chat_messages),
     'open_reports_count', (SELECT count(*)::int FROM public.reports WHERE status = 'open'),
     'support_whatsapp', COALESCE((SELECT value FROM public.app_settings WHERE key = 'support_whatsapp'), ''),
+    'game_breakdown', COALESCE((
+      SELECT jsonb_agg(to_jsonb(g_row))
+      FROM (
+        SELECT game, count(*)::int AS runs
+        FROM public.game_scores
+        GROUP BY game
+        ORDER BY runs DESC
+      ) g_row
+    ), '[]'::jsonb),
     'recent_players', COALESCE((
       SELECT jsonb_agg(to_jsonb(p_row))
       FROM (
-        SELECT id, user_code, display_name, avatar_id, cosmos_balance, total_xp,
+        SELECT id, user_code, display_name, avatar_id, selected_skin, cosmos_balance, total_xp,
                CASE WHEN week_key = v_week THEN weekly_xp ELSE 0 END AS weekly_xp,
-               is_admin, created_at
+               is_admin, is_chat_banned, referred_by_code, created_at
         FROM public.profiles
         ORDER BY created_at DESC
-        LIMIT 30
+        LIMIT 100
       ) p_row
     ), '[]'::jsonb),
     'ads', COALESCE((
@@ -1062,10 +1100,10 @@ BEGIN
     'recent_messages', COALESCE((
       SELECT jsonb_agg(to_jsonb(m_row))
       FROM (
-        SELECT id, author_name, author_code, text, created_at
+        SELECT id, user_id, author_name, author_code, author_avatar, text, created_at
         FROM public.chat_messages
         ORDER BY created_at DESC
-        LIMIT 30
+        LIMIT 50
       ) m_row
     ), '[]'::jsonb),
     'recent_reports', COALESCE((
@@ -1084,6 +1122,149 @@ END;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.admin_get_dashboard_stats() TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.admin_adjust_player_cosmos(
+  p_user_id UUID,
+  p_delta INTEGER DEFAULT 0,
+  p_set_exact INTEGER DEFAULT NULL
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_next INTEGER;
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Accès administrateur requis.';
+  END IF;
+
+  PERFORM set_config('app.trusted_rpc', 'true', true);
+  IF p_set_exact IS NOT NULL THEN
+    UPDATE public.profiles
+    SET cosmos_balance = greatest(0, p_set_exact)
+    WHERE id = p_user_id
+    RETURNING cosmos_balance INTO v_next;
+  ELSE
+    UPDATE public.profiles
+    SET cosmos_balance = greatest(0, cosmos_balance + COALESCE(p_delta, 0))
+    WHERE id = p_user_id
+    RETURNING cosmos_balance INTO v_next;
+  END IF;
+
+  RETURN COALESCE(v_next, 0);
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.admin_adjust_player_cosmos(UUID, INTEGER, INTEGER) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.admin_adjust_player_xp(
+  p_user_id UUID,
+  p_total_xp INTEGER DEFAULT NULL,
+  p_weekly_xp INTEGER DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_total INTEGER;
+  v_weekly INTEGER;
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Accès administrateur requis.';
+  END IF;
+
+  PERFORM set_config('app.trusted_rpc', 'true', true);
+  UPDATE public.profiles
+  SET
+    total_xp = CASE WHEN p_total_xp IS NOT NULL THEN greatest(0, p_total_xp) ELSE total_xp END,
+    weekly_xp = CASE WHEN p_weekly_xp IS NOT NULL THEN greatest(0, p_weekly_xp) ELSE weekly_xp END
+  WHERE id = p_user_id
+  RETURNING total_xp, weekly_xp INTO v_total, v_weekly;
+
+  RETURN jsonb_build_object('total_xp', COALESCE(v_total, 0), 'weekly_xp', COALESCE(v_weekly, 0));
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.admin_adjust_player_xp(UUID, INTEGER, INTEGER) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.admin_set_player_chat_ban(p_user_id UUID, p_banned BOOLEAN)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_banned BOOLEAN;
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Accès administrateur requis.';
+  END IF;
+
+  PERFORM set_config('app.trusted_rpc', 'true', true);
+  UPDATE public.profiles
+  SET is_chat_banned = COALESCE(p_banned, false)
+  WHERE id = p_user_id AND NOT is_admin
+  RETURNING is_chat_banned INTO v_banned;
+
+  RETURN COALESCE(v_banned, false);
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.admin_set_player_chat_ban(UUID, BOOLEAN) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.admin_update_player_name(p_user_id UUID, p_display_name TEXT)
+RETURNS TEXT
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_clean TEXT;
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Accès administrateur requis.';
+  END IF;
+
+  v_clean := left(btrim(regexp_replace(COALESCE(p_display_name, 'Joueur'), '\s+', ' ', 'g')), 18);
+  IF char_length(v_clean) < 2 THEN
+    v_clean := 'Joueur';
+  END IF;
+
+  PERFORM set_config('app.trusted_rpc', 'true', true);
+  UPDATE public.profiles
+  SET display_name = v_clean
+  WHERE id = p_user_id;
+
+  RETURN v_clean;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.admin_update_player_name(UUID, TEXT) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.admin_delete_player_messages(p_user_id UUID)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_deleted INTEGER := 0;
+BEGIN
+  IF NOT public.is_admin() THEN
+    RAISE EXCEPTION 'Accès administrateur requis.';
+  END IF;
+
+  DELETE FROM public.chat_messages WHERE user_id = p_user_id;
+  GET DIAGNOSTICS v_deleted = ROW_COUNT;
+  RETURN v_deleted;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.admin_delete_player_messages(UUID) TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.admin_delete_ad(p_ad_id UUID)
 RETURNS VOID
@@ -1139,3 +1320,267 @@ END;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.admin_delete_chat_message(UUID) TO authenticated;
+
+-- ----------------------------------------------------------------------------
+-- 10. COSMETIC SKINS SHOP (One-time purchase Cosmos sink, purely cosmetic)
+-- Commun: 300 | Rare: 1 000 | Épique: 2 500 | Légendaire: 6 000
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.purchase_cosmetic_skin(p_skin_id TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_me public.profiles%ROWTYPE;
+  v_is_admin BOOLEAN := false;
+  v_price INTEGER;
+  v_unlocked TEXT[];
+  v_next_balance INTEGER;
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Connexion requise.');
+  END IF;
+
+  v_price := CASE p_skin_id
+    WHEN 'classique' THEN 0
+    WHEN 'brise_oceane' THEN 300
+    WHEN 'eclat_ambre' THEN 300
+    WHEN 'corail_stellaire' THEN 1000
+    WHEN 'flux_cobalt' THEN 1000
+    WHEN 'nebuleuse_violette' THEN 2500
+    WHEN 'flamme_solaire' THEN 2500
+    WHEN 'couronne_astrale' THEN 6000
+    WHEN 'eclipse_imperiale' THEN 6000
+    ELSE NULL
+  END;
+
+  IF v_price IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Skin introuvable.');
+  END IF;
+
+  SELECT * INTO v_me FROM public.profiles WHERE id = v_uid FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Profil introuvable.');
+  END IF;
+
+  v_unlocked := COALESCE(v_me.unlocked_skins, ARRAY['classique']::text[]);
+  IF NOT ('classique' = ANY(v_unlocked)) THEN
+    v_unlocked := array_prepend('classique', v_unlocked);
+  END IF;
+
+  IF p_skin_id = ANY(v_unlocked) THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Ce skin est déjà débloqué sur votre compte.');
+  END IF;
+
+  v_is_admin := public.is_admin() OR v_me.is_admin;
+  IF NOT v_is_admin AND v_price > 0 THEN
+    IF v_me.cosmos_balance < v_price THEN
+      RETURN jsonb_build_object(
+        'ok', false,
+        'error', format('Solde insuffisant : il faut %s Cosmos.', v_price)
+      );
+    END IF;
+    v_next_balance := v_me.cosmos_balance - v_price;
+  ELSE
+    v_next_balance := v_me.cosmos_balance;
+  END IF;
+
+  v_unlocked := array_append(v_unlocked, p_skin_id);
+
+  PERFORM set_config('app.trusted_rpc', 'true', true);
+  UPDATE public.profiles
+  SET
+    cosmos_balance = v_next_balance,
+    unlocked_skins = v_unlocked,
+    selected_skin = p_skin_id
+  WHERE id = v_uid;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'cosmos_balance', v_next_balance,
+    'unlocked_skins', v_unlocked,
+    'selected_skin', p_skin_id
+  );
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.purchase_cosmetic_skin(TEXT) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.select_cosmetic_skin(p_skin_id TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_me public.profiles%ROWTYPE;
+  v_unlocked TEXT[];
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Connexion requise.');
+  END IF;
+
+  SELECT * INTO v_me FROM public.profiles WHERE id = v_uid FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Profil introuvable.');
+  END IF;
+
+  v_unlocked := COALESCE(v_me.unlocked_skins, ARRAY['classique']::text[]);
+  IF p_skin_id <> 'classique' AND NOT (p_skin_id = ANY(v_unlocked)) THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Vous devez d’abord débloquer ce skin.');
+  END IF;
+
+  PERFORM set_config('app.trusted_rpc', 'true', true);
+  UPDATE public.profiles
+  SET selected_skin = p_skin_id
+  WHERE id = v_uid;
+
+  RETURN jsonb_build_object('ok', true, 'selected_skin', p_skin_id);
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.select_cosmetic_skin(TEXT) TO authenticated;
+
+-- Cosmetic Profile Avatars (Starter: origin | Commun: 300 | Rare: 1 000 | Épique: 2 500 | Légendaire: 6 000)
+CREATE OR REPLACE FUNCTION public.purchase_cosmetic_avatar(p_avatar_id TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_me public.profiles%ROWTYPE;
+  v_is_admin BOOLEAN := false;
+  v_price INTEGER;
+  v_unlocked TEXT[];
+  v_next_balance INTEGER;
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Connexion requise.');
+  END IF;
+
+  v_price := CASE p_avatar_id
+    WHEN 'origin' THEN 0
+    WHEN 'surfer' THEN 300
+    WHEN 'captain' THEN 300
+    WHEN 'owl' THEN 300
+    WHEN 'luna' THEN 300
+    WHEN 'sakura' THEN 300
+    WHEN 'ninja' THEN 300
+    WHEN 'wolf' THEN 1000
+    WHEN 'shark' THEN 1000
+    WHEN 'astronaut' THEN 1000
+    WHEN 'nova' THEN 1000
+    WHEN 'athena' THEN 1000
+    WHEN 'kitsune' THEN 1000
+    WHEN 'panther' THEN 2500
+    WHEN 'sirene' THEN 2500
+    WHEN 'aurora' THEN 2500
+    WHEN 'mecha' THEN 2500
+    WHEN 'mage' THEN 2500
+    WHEN 'valkyrie' THEN 2500
+    WHEN 'lion' THEN 6000
+    WHEN 'titan' THEN 6000
+    WHEN 'dragon' THEN 6000
+    WHEN 'ape' THEN 6000
+    WHEN 'kraken' THEN 6000
+    WHEN 'phoenix' THEN 6000
+    ELSE NULL
+  END;
+
+  IF v_price IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Profil introuvable.');
+  END IF;
+
+  SELECT * INTO v_me FROM public.profiles WHERE id = v_uid FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Compte introuvable.');
+  END IF;
+
+  v_unlocked := COALESCE(v_me.unlocked_avatars, ARRAY['origin']::text[]);
+  IF NOT ('origin' = ANY(v_unlocked)) THEN
+    v_unlocked := array_prepend('origin', v_unlocked);
+  END IF;
+  IF v_me.avatar_id IS NOT NULL AND NOT (v_me.avatar_id = ANY(v_unlocked)) THEN
+    v_unlocked := array_append(v_unlocked, v_me.avatar_id);
+  END IF;
+
+  IF p_avatar_id = ANY(v_unlocked) THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Ce profil est déjà débloqué sur votre compte.');
+  END IF;
+
+  v_is_admin := public.is_admin() OR v_me.is_admin;
+  IF NOT v_is_admin AND v_price > 0 THEN
+    IF v_me.cosmos_balance < v_price THEN
+      RETURN jsonb_build_object(
+        'ok', false,
+        'error', format('Solde insuffisant : il faut %s Cosmos.', v_price)
+      );
+    END IF;
+    v_next_balance := v_me.cosmos_balance - v_price;
+  ELSE
+    v_next_balance := v_me.cosmos_balance;
+  END IF;
+
+  v_unlocked := array_append(v_unlocked, p_avatar_id);
+
+  PERFORM set_config('app.trusted_rpc', 'true', true);
+  UPDATE public.profiles
+  SET
+    cosmos_balance = v_next_balance,
+    unlocked_avatars = v_unlocked,
+    avatar_id = p_avatar_id
+  WHERE id = v_uid;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'cosmos_balance', v_next_balance,
+    'unlocked_avatars', v_unlocked,
+    'avatar_id', p_avatar_id
+  );
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.purchase_cosmetic_avatar(TEXT) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.select_cosmetic_avatar(p_avatar_id TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_me public.profiles%ROWTYPE;
+  v_unlocked TEXT[];
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Connexion requise.');
+  END IF;
+
+  SELECT * INTO v_me FROM public.profiles WHERE id = v_uid FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Compte introuvable.');
+  END IF;
+
+  v_unlocked := COALESCE(v_me.unlocked_avatars, ARRAY['origin']::text[]);
+  IF p_avatar_id <> 'origin'
+     AND p_avatar_id <> COALESCE(v_me.avatar_id, 'origin')
+     AND NOT (p_avatar_id = ANY(v_unlocked)) THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Vous devez d’abord débloquer ce profil dans Skins.');
+  END IF;
+
+  PERFORM set_config('app.trusted_rpc', 'true', true);
+  UPDATE public.profiles
+  SET avatar_id = p_avatar_id
+  WHERE id = v_uid;
+
+  RETURN jsonb_build_object('ok', true, 'avatar_id', p_avatar_id);
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.select_cosmetic_avatar(TEXT) TO authenticated;

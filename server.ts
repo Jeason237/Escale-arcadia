@@ -25,8 +25,18 @@ interface IncomingSendPayload {
   text?: unknown;
 }
 
-const PORT = Number(process.env.PORT) || 3000;
-const HOST = '0.0.0.0';
+function readCliArg(flag: string): string | undefined {
+  const idx = process.argv.indexOf(flag);
+  if (idx !== -1 && idx + 1 < process.argv.length) {
+    return process.argv[idx + 1];
+  }
+  const prefixed = process.argv.find((arg) => arg.startsWith(`${flag}=`));
+  return prefixed ? prefixed.slice(flag.length + 1) : undefined;
+}
+
+const CLI_PORT = Number(readCliArg('--port'));
+const PORT = Number.isFinite(CLI_PORT) && CLI_PORT > 0 ? CLI_PORT : Number(process.env.PORT) || 3000;
+const HOST = readCliArg('--host') || '0.0.0.0';
 const MAX_MESSAGES = 100;
 const MAX_TEXT_LENGTH = 300;
 const MAX_NAME_LENGTH = 18;
@@ -256,44 +266,53 @@ async function startServer(): Promise<void> {
     });
   });
 
+  wss.on('error', (err) => {
+    console.error('WebSocket server error:', err);
+  });
+
+  const handleUpgrade = (req: http.IncomingMessage, socket: import('stream').Duplex, head: Buffer) => {
+    socket.on('error', () => {
+      // Ignore transient client disconnect/ECONNRESET during handshake
+    });
+    let pathname = '/';
+    try {
+      const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+      pathname = reqUrl.pathname;
+    } catch {
+      socket.destroy();
+      return;
+    }
+    if (pathname === '/ws/chat') {
+      wss.handleUpgrade(req, socket, head, (client) => {
+        wss.emit('connection', client, req);
+      });
+    } else {
+      socket.destroy();
+    }
+  };
+
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);
-
-    httpServer.on('upgrade', (req, socket, head) => {
-      const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-      if (reqUrl.pathname === '/ws/chat') {
-        wss.handleUpgrade(req, socket, head, (client) => {
-          wss.emit('connection', client, req);
-        });
-      } else {
-        socket.destroy();
-      }
-    });
+    httpServer.on('upgrade', handleUpgrade);
   } else {
     const distDir = path.resolve(import.meta.dirname, 'dist');
     app.use(express.static(distDir));
     app.get('/{*splat}', (_req, res) => {
       res.sendFile(path.resolve(distDir, 'index.html'));
     });
-
-    httpServer.on('upgrade', (req, socket, head) => {
-      const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-      if (reqUrl.pathname === '/ws/chat') {
-        wss.handleUpgrade(req, socket, head, (client) => {
-          wss.emit('connection', client, req);
-        });
-      } else {
-        socket.destroy();
-      }
-    });
+    httpServer.on('upgrade', handleUpgrade);
   }
+
+  httpServer.on('error', (err) => {
+    console.error('HTTP server error:', err);
+  });
 
   httpServer.listen(PORT, HOST, () => {
     console.log(`Escale Arcadia server listening on http://${HOST}:${PORT}`);

@@ -8,6 +8,7 @@ import brickCoverImg from '../assets/images/brick_cosmos_cover.webp';
 import flappyCoverImg from '../assets/images/flappy_stellaire_cover.webp';
 import jumpCoverImg from '../assets/images/jump_cosmos_cover.webp';
 import heroImg from '../assets/images/escale_afro_hero_gaming.webp';
+import { PROFILE_AVATARS } from '../game/profileAvatars';
 
 // Keep strong references so decoded bitmaps remain warm in memory and never flicker on tab/game switch
 const preloadedImages: HTMLImageElement[] = [];
@@ -22,6 +23,7 @@ const SECONDARY_IMAGES = [
   flappyCoverImg,
   jumpCoverImg,
   phareTitleImg,
+  ...PROFILE_AVATARS.map((a) => a.src),
 ];
 
 function warmImage(src: string): void {
