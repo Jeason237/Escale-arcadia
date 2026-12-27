@@ -111,7 +111,8 @@ function mergeUniqueMessages(
 
 export function ChatView({ playerName, userCode, avatarId, isActive = true, onOpenAuth }: ChatViewProps) {
   const { user, profile, isAdmin } = useAuth();
-  const initialCachedRef = useRef<GroupChatMessage[]>(loadCachedMessages());
+  const requiresAuth = isSupabaseConfigured && !user;
+  const initialCachedRef = useRef<GroupChatMessage[]>(requiresAuth ? [] : loadCachedMessages());
   const [messages, setMessages] = useState<GroupChatMessage[]>(initialCachedRef.current);
   const [hasSynced, setHasSynced] = useState<boolean>(initialCachedRef.current.length > 0);
   const [onlineCount, setOnlineCount] = useState<number>(1);
@@ -194,17 +195,17 @@ export function ChatView({ playerName, userCode, avatarId, isActive = true, onOp
     }
   }, [isActive, scrollToBottom]);
 
-  // Keep sessionStorage cache fresh so messages appear instantaneously on re-entry
+  // Keep localStorage cache fresh so messages appear instantaneously on re-entry
   useEffect(() => {
-    if (messages.length > 0) {
+    if (!requiresAuth && messages.length > 0) {
       saveCachedMessages(messages);
     }
-  }, [messages]);
+  }, [messages, requiresAuth]);
 
   // Supabase Realtime chat mode (Vercel-compatible, replaces persistent WebSocket)
   useEffect(() => {
     const sb = supabase;
-    if (!isSupabaseConfigured || !sb) return;
+    if (!isSupabaseConfigured || !sb || !user) return;
     let cancelled = false;
 
     const mapRow = (row: {
@@ -286,7 +287,7 @@ export function ChatView({ playerName, userCode, avatarId, isActive = true, onOp
       cancelled = true;
       void sb.removeChannel(channel);
     };
-  }, [scrollToBottom, userCode]);
+  }, [scrollToBottom, userCode, user]);
 
   // Fallback: Load initial snapshot over HTTP when Supabase is not configured yet
   useEffect(() => {
@@ -493,6 +494,41 @@ export function ChatView({ playerName, userCode, avatarId, isActive = true, onOp
       showError('Impossible d’envoyer le message pour le moment.');
     }
   };
+
+  if (requiresAuth) {
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/10 shrink-0">
+          <h1 className="font-editorial text-2xl sm:text-3xl font-bold text-[#FAF8F4] leading-tight">
+            Chat du{' '}
+            <span className="font-script font-bold text-[1.15em] text-grad-sunset pr-1">
+              groupe
+            </span>
+          </h1>
+        </div>
+        <div className="flex flex-1 items-center justify-center py-8">
+          <div className="w-full max-w-sm rounded-2xl border border-white/12 bg-[#081224]/85 px-6 py-8 text-center space-y-4">
+            <MessageCircle className="mx-auto h-9 w-9 text-[#7DD3FC]/80" aria-hidden="true" />
+            <div className="space-y-1.5">
+              <h2 className="font-editorial text-xl font-bold text-[#FAF8F4]">
+                Chat réservé aux membres
+              </h2>
+              <p className="text-xs text-[#9BB0BE] leading-relaxed">
+                Connectez-vous ou créez un compte pour lire les messages et discuter avec la communauté d’Escale Arcadia.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenAuth?.()}
+              className="w-full min-h-[42px] rounded-xl bg-[#F2B84B] px-5 text-sm font-bold text-[#0A1826] hover:bg-[#F7C766] transition-colors"
+            >
+              Se connecter / S’inscrire
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col">

@@ -73,6 +73,32 @@ function syncLocalIdentityFromProfile(profile: CloudProfile | null): void {
   }
 }
 
+const SESSION_SCOPED_STORAGE_KEYS = [
+  'escale_cosmos_balance_v1',
+  'escale_xp_v1',
+  'escale_promoted_ads_v2',
+  'escale_ad_level_grant_v1',
+  'escale_notifications_v1',
+  'escale_profile_avatar_v1',
+  'escale_user_code_v1',
+  'escale_referral_v1',
+  'escale_cosmetic_skins_v1',
+  'escale_chat_cache_v1',
+];
+
+function clearLocalSessionData(): void {
+  try {
+    SESSION_SCOPED_STORAGE_KEYS.forEach((key) => window.localStorage.removeItem(key));
+    const latest = loadSaveStats();
+    if (latest.playerName !== 'Joueur') {
+      persistSaveStats({ ...latest, playerName: 'Joueur' });
+    }
+    window.sessionStorage.clear();
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState<boolean>(isSupabaseConfigured);
   const [session, setSession] = useState<Session | null>(null);
@@ -115,6 +141,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setSession(data.session);
         if (data.session?.user?.id) {
           await loadProfileForUser(data.session.user.id);
+        } else {
+          clearLocalSessionData();
         }
         if (active) setLoading(false);
       })
@@ -122,12 +150,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (active) setLoading(false);
       });
 
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, nextSession) => {
       setSession(nextSession);
       if (nextSession?.user?.id) {
         void loadProfileForUser(nextSession.user.id);
       } else {
         setProfile(null);
+        if (event === 'SIGNED_OUT') {
+          clearLocalSessionData();
+        }
       }
       setLoading(false);
     });
@@ -164,9 +195,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    await signOutSupabase();
-    setSession(null);
-    setProfile(null);
+    try {
+      await signOutSupabase();
+    } finally {
+      clearLocalSessionData();
+      setSession(null);
+      setProfile(null);
+      window.location.reload();
+    }
   }, []);
 
   const user = session?.user ?? null;

@@ -146,6 +146,11 @@ export function CreateAdModal({
     setImageError('');
     setSuccessMsg('');
 
+    if (configured && !user) {
+      setErrorMsg('Connectez-vous pour publier une publicité.');
+      return;
+    }
+
     if (activeLimitReached) {
       setShowActiveLimitPopup(true);
       return;

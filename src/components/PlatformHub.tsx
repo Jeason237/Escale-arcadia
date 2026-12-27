@@ -155,10 +155,20 @@ export function PlatformHub({
   const playerName = profile?.display_name ?? localPlayerName;
 
   useEffect(() => {
+    if (configured && !user) {
+      setPlayerName('Joueur');
+      setAvatarId('origin');
+      setCosmosBalance(0);
+      setAds([]);
+      setNotifications([]);
+      setNotificationsOpen(false);
+      setCreateAdOpen(false);
+      return;
+    }
     if (profile?.display_name) setPlayerName(profile.display_name);
     if (profile?.avatar_id) setAvatarId(profile.avatar_id as ProfileAvatarId);
     if (typeof profile?.cosmos_balance === 'number') setCosmosBalance(profile.cosmos_balance);
-  }, [profile?.avatar_id, profile?.cosmos_balance, profile?.display_name]);
+  }, [configured, user, profile?.avatar_id, profile?.cosmos_balance, profile?.display_name]);
 
   const notifyAdRefunds = (refunds: AdRefundSummary[]) => {
     if (refunds.length === 0) return;
@@ -181,11 +191,16 @@ export function PlatformHub({
 
   useEffect(() => {
     lastCloudSyncRef.current = Date.now();
-    if (!configured || !user) {
+    if (!configured) {
       const localResult = processExpiredAdRefundsLocal();
       setAds(localResult.ads);
       setCosmosBalance(localResult.cosmosBalance);
       notifyAdRefunds(localResult.refunds);
+      return;
+    }
+    if (!user) {
+      setAds([]);
+      setCosmosBalance(0);
       return;
     }
     let active = true;
@@ -321,13 +336,24 @@ export function PlatformHub({
           setAds(cloudAds);
         })();
         void fetchActiveCloudAds().then(setSharedCloudAdsPool);
-      } else {
+      } else if (!configured) {
         const localResult = processExpiredAdRefundsLocal();
         setAds(localResult.ads);
         setCosmosBalance(localResult.cosmosBalance);
         notifyAdRefunds(localResult.refunds);
       }
     }
+  };
+
+  const openCreateAdGuarded = () => {
+    if (configured && !user) {
+      handleTabChange('compte', 'profil');
+      return;
+    }
+    void loadCreateAdModal();
+    startTransition(() => {
+      setCreateAdOpen(true);
+    });
   };
 
   const navItems: Array<{ id: HubTab; label: string; icon: typeof Home }> = [
@@ -564,47 +590,60 @@ export function PlatformHub({
           </span>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => handleTabChange('compte')}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 py-1 rounded-lg text-xs sm:text-sm font-mono-tabular font-semibold text-[#F2B84B] hover:bg-white/6 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F2B84B]"
-              aria-label={isAdmin ? 'Cosmos infinis (Admin)' : 'Voir le solde Cosmos dans le compte'}
-            >
-              <CosmosCoin size={17} />
-              {isAdmin ? (
-                <InfinityIcon className="w-4 h-4 stroke-[2.6]" aria-hidden="true" />
-              ) : (
-                <span>{formatNum(cosmosBalance)}</span>
-              )}
-            </button>
+            {configured && !user ? (
+              <button
+                type="button"
+                onClick={() => handleTabChange('compte', 'profil')}
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-xl bg-[#F2B84B] text-[#0A1826] text-xs font-bold hover:bg-[#F7C766] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F2B84B]"
+              >
+                <User className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Connexion</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleTabChange('compte')}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 py-1 rounded-lg text-xs sm:text-sm font-mono-tabular font-semibold text-[#F2B84B] hover:bg-white/6 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F2B84B]"
+                  aria-label={isAdmin ? 'Cosmos infinis (Admin)' : 'Voir le solde Cosmos dans le compte'}
+                >
+                  <CosmosCoin size={17} />
+                  {isAdmin ? (
+                    <InfinityIcon className="w-4 h-4 stroke-[2.6]" aria-hidden="true" />
+                  ) : (
+                    <span>{formatNum(cosmosBalance)}</span>
+                  )}
+                </button>
 
-            <button
-              type="button"
-              onPointerEnter={() => void loadNotificationsModal()}
-              onPointerDown={() => void loadNotificationsModal()}
-              onTouchStart={() => void loadNotificationsModal()}
-              onClick={() => {
-                void loadNotificationsModal();
-                setNotifications(loadNotifications());
-                startTransition(() => {
-                  setNotificationsOpen(true);
-                });
-              }}
-              aria-label={
-                unreadNotificationsCount > 0
-                  ? `Notifications (${unreadNotificationsCount} non lues)`
-                  : 'Notifications'
-              }
-              className="relative flex h-9 w-9 items-center justify-center rounded-full border border-white/12 bg-white/[0.06] text-[#D9E4EA] hover:bg-white/[0.14] hover:text-[#FAF8F4] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F2B84B]"
-            >
-              <Bell className="h-4 w-4" aria-hidden="true" />
-              {unreadNotificationsCount > 0 && (
-                <span
-                  aria-hidden="true"
-                  className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#F2B84B] ring-2 ring-[#060C18]"
-                />
-              )}
-            </button>
+                <button
+                  type="button"
+                  onPointerEnter={() => void loadNotificationsModal()}
+                  onPointerDown={() => void loadNotificationsModal()}
+                  onTouchStart={() => void loadNotificationsModal()}
+                  onClick={() => {
+                    void loadNotificationsModal();
+                    setNotifications(loadNotifications());
+                    startTransition(() => {
+                      setNotificationsOpen(true);
+                    });
+                  }}
+                  aria-label={
+                    unreadNotificationsCount > 0
+                      ? `Notifications (${unreadNotificationsCount} non lues)`
+                      : 'Notifications'
+                  }
+                  className="relative flex h-9 w-9 items-center justify-center rounded-full border border-white/12 bg-white/[0.06] text-[#D9E4EA] hover:bg-white/[0.14] hover:text-[#FAF8F4] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F2B84B]"
+                >
+                  <Bell className="h-4 w-4" aria-hidden="true" />
+                  {unreadNotificationsCount > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#F2B84B] ring-2 ring-[#060C18]"
+                    />
+                  )}
+                </button>
+              </>
+            )}
           </div>
         </div>
       </header>
@@ -649,12 +688,7 @@ export function PlatformHub({
                 onGoToGames={() => handleTabChange('jeu')}
                 onGoToRanking={() => handleTabChange('compte', 'classement')}
                 onGoToAccount={() => handleTabChange('compte', 'profil')}
-                onOpenCreateAd={() => {
-                  void loadCreateAdModal();
-                  startTransition(() => {
-                    setCreateAdOpen(true);
-                  });
-                }}
+                onOpenCreateAd={openCreateAdGuarded}
               />
             )}
 
@@ -925,12 +959,7 @@ export function PlatformHub({
                   onCosmosChanged={setCosmosBalance}
                   ads={ads}
                   onAdsUpdated={setAds}
-                  onOpenCreateAd={() => {
-                    void loadCreateAdModal();
-                    startTransition(() => {
-                      setCreateAdOpen(true);
-                    });
-                  }}
+                  onOpenCreateAd={openCreateAdGuarded}
                   onPlayPhare={onPlayPhare}
                   onPlaySurf={onPlaySurf}
                   onPlayBlocks={onPlayBlocks}
@@ -1123,7 +1152,7 @@ export function PlatformHub({
       )}
 
       {/* Player Ad Creation Modal */}
-      {createAdOpen && (
+      {createAdOpen && (!configured || user) && (
         <Suspense fallback={null}>
           <CreateAdModal
             open={createAdOpen}
@@ -1137,7 +1166,7 @@ export function PlatformHub({
       )}
 
       {/* Notifications Modal */}
-      {notificationsOpen && (
+      {notificationsOpen && (!configured || user) && (
         <Suspense fallback={null}>
           <NotificationsModal
             open={notificationsOpen}

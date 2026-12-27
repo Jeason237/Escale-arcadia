@@ -138,6 +138,11 @@ export function SkinsShopView({
     if (busyKey || selectedFrameId === skinId) return;
     setFeedback(null);
 
+    if (configured && !user) {
+      setFeedback({ type: 'error', text: 'Connectez-vous pour équiper ce cadre.' });
+      return;
+    }
+
     if (configured && user) {
       setBusyKey(`frame:${skinId}`);
       const res = await selectCloudCosmeticSkin(skinId);
@@ -168,6 +173,11 @@ export function SkinsShopView({
   const handlePurchaseFrame = async (skinId: CosmeticSkinId) => {
     if (busyKey) return;
     setFeedback(null);
+
+    if (configured && !user) {
+      setFeedback({ type: 'error', text: 'Connectez-vous pour acheter ce cadre.' });
+      return;
+    }
 
     if (configured && user) {
       setBusyKey(`frame:${skinId}`);
@@ -210,6 +220,11 @@ export function SkinsShopView({
     if (busyKey || selectedAvatarId === avatarId) return;
     setFeedback(null);
 
+    if (configured && !user) {
+      setFeedback({ type: 'error', text: 'Connectez-vous pour équiper ce profil.' });
+      return;
+    }
+
     if (configured && user) {
       setBusyKey(`avatar:${avatarId}`);
       const res = await selectCloudCosmeticAvatar(avatarId);
@@ -240,6 +255,11 @@ export function SkinsShopView({
   const handlePurchaseAvatar = async (avatarId: ProfileAvatarId) => {
     if (busyKey) return;
     setFeedback(null);
+
+    if (configured && !user) {
+      setFeedback({ type: 'error', text: 'Connectez-vous pour acheter ce profil.' });
+      return;
+    }
 
     if (configured && user) {
       setBusyKey(`avatar:${avatarId}`);

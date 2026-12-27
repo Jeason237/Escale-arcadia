@@ -748,57 +748,59 @@ export function RankingView({
         </button>
       </section>
 
-      {/* PINNED "VOTRE POSITION" CARD — Line 1: Votre position · Line 2: #rang + nom + meilleur score */}
-      <button
-        type="button"
-        onClick={() =>
-          setSelectedPlayer({
-            userId: user?.id,
-            userCode: profile?.user_code,
-            displayName: playerName,
-            avatarId: effectiveAvatarId,
-            selectedSkinId: effectiveSkinId,
-            totalXp: effectiveTotalXp,
-            weeklyXp: effectiveWeeklyXp,
-            createdAt: profile?.created_at,
-            contextLabel:
-              myRankNumber > 0
-                ? `Votre rang : #${myRankNumber} (${tabMeta[activeTab].title})`
-                : undefined,
-          })
-        }
-        aria-label="Ouvrir votre carte de profil réseau"
-        className="w-full text-left rounded-2xl border border-[#F2B84B]/40 bg-gradient-to-r from-[#F2B84B]/14 via-[#0B172B]/90 to-[#38BDF8]/10 px-4 py-3.5 sm:px-5 sm:py-4 shadow-lg shadow-black/25 hover:border-[#F2B84B]/70 transition-colors"
-      >
-        <div className="flex items-center gap-1.5 whitespace-nowrap">
-          <Award className="w-3.5 h-3.5 text-[#F2B84B] shrink-0" aria-hidden="true" />
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-[#FFE082]">
-            Votre position
-          </span>
-        </div>
-
-        <div className="mt-2.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="inline-flex items-center justify-center min-w-[36px] px-2.5 py-1 rounded-lg bg-[#F2B84B] text-[#0A1826] font-mono-tabular text-sm font-extrabold shrink-0">
-              {myRankNumber > 0 ? `#${myRankNumber}` : '—'}
-            </span>
-            <img
-              src={playerAvatar.src}
-              alt=""
-              referrerPolicy="no-referrer"
-              className={`h-8 w-8 rounded-lg object-cover shrink-0 ${playerSkin.avatarFrameClass}`}
-            />
-            <span className="font-editorial text-base sm:text-lg font-bold text-[#FAF8F4] truncate">
-              {playerName}
+      {/* PINNED "VOTRE POSITION" CARD — Only shown when connected */}
+      {(!isSupabaseConfigured || user) && (
+        <button
+          type="button"
+          onClick={() =>
+            setSelectedPlayer({
+              userId: user?.id,
+              userCode: profile?.user_code,
+              displayName: playerName,
+              avatarId: effectiveAvatarId,
+              selectedSkinId: effectiveSkinId,
+              totalXp: effectiveTotalXp,
+              weeklyXp: effectiveWeeklyXp,
+              createdAt: profile?.created_at,
+              contextLabel:
+                myRankNumber > 0
+                  ? `Votre rang : #${myRankNumber} (${tabMeta[activeTab].title})`
+                  : undefined,
+            })
+          }
+          aria-label="Ouvrir votre carte de profil réseau"
+          className="w-full text-left rounded-2xl border border-[#F2B84B]/40 bg-gradient-to-r from-[#F2B84B]/14 via-[#0B172B]/90 to-[#38BDF8]/10 px-4 py-3.5 sm:px-5 sm:py-4 shadow-lg shadow-black/25 hover:border-[#F2B84B]/70 transition-colors"
+        >
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <Award className="w-3.5 h-3.5 text-[#F2B84B] shrink-0" aria-hidden="true" />
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#FFE082]">
+              Votre position
             </span>
           </div>
 
-          <div className="inline-flex items-center gap-1 font-mono-tabular text-base sm:text-lg font-extrabold text-[#F2B84B] shrink-0 whitespace-nowrap">
-            {activeTab === 'general' && <Zap className="w-4 h-4 shrink-0" aria-hidden="true" />}
-            <span>{pinnedValueLabel}</span>
+          <div className="mt-2.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="inline-flex items-center justify-center min-w-[36px] px-2.5 py-1 rounded-lg bg-[#F2B84B] text-[#0A1826] font-mono-tabular text-sm font-extrabold shrink-0">
+                {myRankNumber > 0 ? `#${myRankNumber}` : '—'}
+              </span>
+              <img
+                src={playerAvatar.src}
+                alt=""
+                referrerPolicy="no-referrer"
+                className={`h-8 w-8 rounded-lg object-cover shrink-0 ${playerSkin.avatarFrameClass}`}
+              />
+              <span className="font-editorial text-base sm:text-lg font-bold text-[#FAF8F4] truncate">
+                {playerName}
+              </span>
+            </div>
+
+            <div className="inline-flex items-center gap-1 font-mono-tabular text-base sm:text-lg font-extrabold text-[#F2B84B] shrink-0 whitespace-nowrap">
+              {activeTab === 'general' && <Zap className="w-4 h-4 shrink-0" aria-hidden="true" />}
+              <span>{pinnedValueLabel}</span>
+            </div>
           </div>
-        </div>
-      </button>
+        </button>
+      )}
 
       {/* TAB 1: GÉNÉRAL SEMAINE (Plateforme) */}
       {activeTab === 'general' && (

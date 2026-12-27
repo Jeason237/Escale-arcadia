@@ -221,6 +221,7 @@ export function AccountView({
   const [notificationsOn, setNotificationsOn] = useState<boolean>(() => isNotificationsEnabled());
   const [avatarId, setAvatarId] = useState<ProfileAvatarId>(() => loadSelectedAvatarId());
   const { configured, user, profile, isAdmin, logout } = useAuth();
+  const requiresAuth = configured && !user;
   const [referral, setReferral] = useState<ReferralState>(() => loadReferralState());
   const [cloudReferrals, setCloudReferrals] = useState<CloudReferralRow[] | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
@@ -231,6 +232,12 @@ export function AccountView({
     loadCosmeticSkinsState(),
   );
   const [selectedNetworkPlayer, setSelectedNetworkPlayer] = useState<NetworkPlayerSeed | null>(null);
+
+  useEffect(() => {
+    if (subTab === 'admin' && !isAdmin) {
+      setSubTab('profil');
+    }
+  }, [subTab, isAdmin]);
 
   useEffect(() => {
     const syncReferral = () => setReferral(loadReferralState());
@@ -475,16 +482,10 @@ export function AccountView({
   };
 
   const handleConfirmLogout = async () => {
-    try {
-      if (user) {
-        await logout();
-      }
-      window.sessionStorage.clear();
-    } catch {
-      // ignore
-    }
     setConfirmLogoutOpen(false);
-    if (!user) {
+    try {
+      await logout();
+    } catch {
       window.location.reload();
     }
   };
@@ -526,8 +527,8 @@ export function AccountView({
     { id: 'profil', label: 'Profil', icon: User },
     { id: 'skins', label: 'Skins', icon: Sparkles },
     { id: 'classement', label: 'Classement', icon: Trophy },
-    { id: 'publicites', label: 'Publicités', badge: ads.length, icon: Megaphone },
-    { id: 'parrainage', label: 'Parrainage', badge: effectiveReferrals.length, icon: UserPlus },
+    { id: 'publicites', label: 'Publicités', badge: requiresAuth ? undefined : ads.length, icon: Megaphone },
+    { id: 'parrainage', label: 'Parrainage', badge: requiresAuth ? undefined : effectiveReferrals.length, icon: UserPlus },
     { id: 'reglages', label: 'Réglages', icon: Settings },
   ];
 
@@ -606,7 +607,7 @@ export function AccountView({
       </div>
 
       {/* SUB-TAB 1: PROFIL (kept mounted so switching back from any tab is instantaneous) */}
-      <section className={subTab === 'profil' ? 'rounded-2xl border border-white/10 bg-[#081224]/78 p-5 sm:p-6 space-y-6' : 'hidden'}>
+      <section className={subTab === 'profil' && !requiresAuth ? 'rounded-2xl border border-white/10 bg-[#081224]/78 p-5 sm:p-6 space-y-6' : 'hidden'}>
           {/* Identity Row */}
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0 flex-1">
@@ -758,7 +759,7 @@ export function AccountView({
         </section>
 
       {/* SUB-TAB 2: SKINS (kept mounted after first visit so switching tabs is instantaneous) */}
-      {skinsMounted && (
+      {skinsMounted && !requiresAuth && (
         <div className={subTab === 'skins' ? '' : 'hidden'}>
           <SkinsShopView
             cosmosBalance={cosmosBalance}
@@ -766,6 +767,16 @@ export function AccountView({
             onSkinStateChanged={setCosmeticSkins}
           />
         </div>
+      )}
+
+      {requiresAuth && subTab === 'skins' && (
+        <section className="rounded-2xl border border-white/10 bg-[#081224]/78 px-6 py-10 text-center space-y-2">
+          <Sparkles className="mx-auto h-7 w-7 text-[#F2B84B]/80" aria-hidden="true" />
+          <p className="text-sm font-semibold text-[#FAF8F4]">Skins réservés aux comptes connectés</p>
+          <p className="text-xs text-[#9BB0BE]">
+            Connectez-vous ou créez un compte ci-dessus pour débloquer et équiper vos profils et cadres.
+          </p>
+        </section>
       )}
 
       {/* SUB-TAB 3: CLASSEMENT (kept mounted after first visit so switching tabs is instantaneous) */}
@@ -786,8 +797,18 @@ export function AccountView({
         </div>
       )}
 
+      {requiresAuth && subTab === 'publicites' && (
+        <section className="rounded-2xl border border-white/10 bg-[#081224]/78 px-6 py-10 text-center space-y-2">
+          <Megaphone className="mx-auto h-7 w-7 text-[#7DD3FC]/80" aria-hidden="true" />
+          <p className="text-sm font-semibold text-[#FAF8F4]">Publicités réservées aux comptes connectés</p>
+          <p className="text-xs text-[#9BB0BE]">
+            Connectez-vous ou créez un compte ci-dessus pour créer et suivre vos campagnes.
+          </p>
+        </section>
+      )}
+
       {/* SUB-TAB 2: PUBLICITÉS (Direct centered overlay stats without opening Nouvelle publicité + hidden scrollbar) */}
-      {subTab === 'publicites' && (
+      {subTab === 'publicites' && !requiresAuth && (
         <div className="space-y-5">
           {/* Borderless hairline KPI strip */}
               <div className="grid grid-cols-3 divide-x divide-white/10 border-y border-white/10 py-3.5 text-center sm:text-left">
@@ -954,8 +975,18 @@ export function AccountView({
         </div>
       )}
 
+      {requiresAuth && subTab === 'parrainage' && (
+        <section className="rounded-2xl border border-white/10 bg-[#081224]/78 px-6 py-10 text-center space-y-2">
+          <UserPlus className="mx-auto h-7 w-7 text-[#F2B84B]/80" aria-hidden="true" />
+          <p className="text-sm font-semibold text-[#FAF8F4]">Parrainage réservé aux comptes connectés</p>
+          <p className="text-xs text-[#9BB0BE]">
+            Connectez-vous ou créez un compte ci-dessus pour obtenir votre code et votre lien de parrainage.
+          </p>
+        </section>
+      )}
+
       {/* SUB-TAB 4: PARRAINAGE */}
-      {subTab === 'parrainage' && (
+      {subTab === 'parrainage' && !requiresAuth && (
         <div className="space-y-5">
           {/* Hero summary */}
           <section className="rounded-2xl border border-[#F2B84B]/30 bg-gradient-to-br from-[#F2B84B]/12 via-[#081224]/92 to-[#38BDF8]/10 p-5 sm:p-6 space-y-5">
@@ -1311,35 +1342,39 @@ export function AccountView({
             </button>
           </div>
 
-          <div className="flex items-center justify-between gap-4 p-5">
-            <div className="flex items-center gap-3">
-              <LogOut className="w-4 h-4 text-[#CBD6DE] shrink-0" aria-hidden="true" />
-              <h2 className="text-sm font-semibold text-[#FAF8F4]">Déconnexion</h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => setConfirmLogoutOpen(true)}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg bg-white/[0.08] text-xs font-semibold text-[#FAF8F4] hover:bg-white/14 transition-colors whitespace-nowrap shrink-0"
-            >
-              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Se déconnecter</span>
-            </button>
-          </div>
+          {!requiresAuth && (
+            <>
+              <div className="flex items-center justify-between gap-4 p-5">
+                <div className="flex items-center gap-3">
+                  <LogOut className="w-4 h-4 text-[#CBD6DE] shrink-0" aria-hidden="true" />
+                  <h2 className="text-sm font-semibold text-[#FAF8F4]">Déconnexion</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setConfirmLogoutOpen(true)}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg bg-white/[0.08] text-xs font-semibold text-[#FAF8F4] hover:bg-white/14 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Se déconnecter</span>
+                </button>
+              </div>
 
-          <div className="flex items-center justify-between gap-4 p-5">
-            <div className="flex items-center gap-3">
-              <UserX className="w-4 h-4 text-[#FB7185] shrink-0" aria-hidden="true" />
-              <h2 className="text-sm font-semibold text-[#FDA4AF]">Supprimer le compte</h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => setConfirmDeleteAccountOpen(true)}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg bg-[#FB7185]/14 border border-[#FB7185]/35 text-xs font-semibold text-[#FDA4AF] hover:bg-[#FB7185]/24 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Supprimer</span>
-            </button>
-          </div>
+              <div className="flex items-center justify-between gap-4 p-5">
+                <div className="flex items-center gap-3">
+                  <UserX className="w-4 h-4 text-[#FB7185] shrink-0" aria-hidden="true" />
+                  <h2 className="text-sm font-semibold text-[#FDA4AF]">Supprimer le compte</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteAccountOpen(true)}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg bg-[#FB7185]/14 border border-[#FB7185]/35 text-xs font-semibold text-[#FDA4AF] hover:bg-[#FB7185]/24 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Supprimer</span>
+                </button>
+              </div>
+            </>
+          )}
         </div>
       )}
 
