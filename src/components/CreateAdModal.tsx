@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ChangeEvent, FormEvent } from 'react';
-import { AlertCircle, BarChart3, Calendar, Eye, ImagePlus, Megaphone, Trash2, X } from 'lucide-react';
+import { AlertCircle, BarChart3, Calendar, Crop, Eye, ImagePlus, Megaphone, Trash2, X } from 'lucide-react';
 import {
   AD_BUTTON_META,
   AD_MAX_DESCRIPTION,
@@ -18,11 +18,13 @@ import {
   getCosmosBalance,
   isCloudAdId,
   normalizeAdTarget,
+  readImageFileForEditor,
+  renderSquareAdImage,
   savePromotedAd,
   setSharedCloudAdsPool,
   spendCosmos,
-  validateAndEncodeSquareImage,
   type AdButtonType,
+  type AdImageFitMode,
   type PromotedAd,
 } from '../ads/adStore';
 import { pushNotification } from '../game/notificationsStore';
@@ -32,6 +34,7 @@ import {
   deleteCloudAd,
   fetchActiveCloudAds,
 } from '../lib/supabaseService';
+import { AdImageCropModal } from './AdImageCropModal';
 import { AdStatsPanel } from './AdStatsPanel';
 import { CosmosCoin } from './CosmosCoin';
 import { SponsoredCard } from './SponsoredInterstitialModal';
@@ -73,6 +76,9 @@ export function CreateAdModal({
   const imageSectionRef = useRef<HTMLDivElement | null>(null);
   const [title, setTitle] = useState<string>('');
   const [imageDataUrl, setImageDataUrl] = useState<string>('');
+  const [sourceImage, setSourceImage] = useState<HTMLImageElement | null>(null);
+  const [cropModalOpen, setCropModalOpen] = useState<boolean>(false);
+  const [imageFitMode, setImageFitMode] = useState<AdImageFitMode>('cover');
   const [imageError, setImageError] = useState<string>('');
   const [description, setDescription] = useState<string>('');
   const [buttonType, setButtonType] = useState<AdButtonType>('whatsapp');
@@ -96,6 +102,7 @@ export function CreateAdModal({
       setErrorMsg('');
       setImageError('');
       setSuccessMsg('');
+      setCropModalOpen(false);
       setPreviewMode(null);
       setStatsAdId(null);
       setConfirmDeleteAdId(null);
@@ -126,14 +133,29 @@ export function CreateAdModal({
     setErrorMsg('');
     setSuccessMsg('');
     try {
-      const squareDataUrl = await validateAndEncodeSquareImage(file);
-      setImageDataUrl(squareDataUrl);
+      const { img, width, height } = await readImageFileForEditor(file);
+      setSourceImage(img);
+      if (width === height) {
+        const targetDim = Math.min(480, Math.max(320, width));
+        const squareDataUrl = renderSquareAdImage({
+          img,
+          mode: 'cover',
+          zoom: 1,
+          offsetX: 0,
+          offsetY: 0,
+          size: targetDim,
+        });
+        setImageFitMode('cover');
+        setImageDataUrl(squareDataUrl);
+      } else {
+        setImageFitMode('cover');
+        setCropModalOpen(true);
+      }
     } catch (err) {
-      setImageDataUrl('');
       setImageError(
         err instanceof Error
           ? err.message
-          : 'Image refusée : veuillez choisir une image strictement carrée (1:1).',
+          : 'Impossible de charger cette image.',
       );
     }
     e.target.value = '';
@@ -163,7 +185,7 @@ export function CreateAdModal({
     }
 
     if (!imageDataUrl) {
-      setImageError('Ajoutez une image strictement carrée (1:1).');
+      setImageError('Ajoutez une image pour votre publicité.');
       imageSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       return;
     }
@@ -427,42 +449,56 @@ export function CreateAdModal({
                       onChange={handleFileChange}
                       className="hidden"
                     />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setImageError('');
-                        fileInputRef.current?.click();
-                      }}
-                      className={`flex items-center gap-3 w-full rounded-xl border border-dashed bg-[#060E1E] px-3.5 py-3 text-left transition-colors ${
-                        imageError
-                          ? 'border-[#FB7185]/75 hover:border-[#FB7185]'
-                          : 'border-white/22 hover:border-[#38BDF8]/65'
-                      }`}
-                    >
-                    {imageDataUrl ? (
-                      <img
-                        src={imageDataUrl}
-                        alt="Image carrée sélectionnée"
-                        className="h-12 w-12 shrink-0 rounded-lg object-cover border border-white/15"
-                      />
-                    ) : (
-                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-[#0B1930] border border-white/10">
-                        <ImagePlus className="w-5 h-5 text-[#38BDF8]" aria-hidden="true" />
-                      </div>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs sm:text-sm font-semibold text-[#F4F1EA] truncate">
-                        {imageDataUrl
-                          ? `Image carrée prête (${Math.max(1, Math.round(estimateDataUrlBytes(imageDataUrl) / 1024))} Ko)`
-                          : 'Image carrée exigée (format 1:1)'}
-                      </div>
-                      <div className="text-[11px] text-[#9BB0BE] truncate">
-                        {imageDataUrl
-                          ? 'Optimisée WebP nette · Touchez pour remplacer'
-                          : 'Compression auto nette · Refus si non carrée'}
-                      </div>
+                    <div className="flex items-stretch gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setImageError('');
+                          fileInputRef.current?.click();
+                        }}
+                        className={`flex items-center gap-3 flex-1 min-w-0 rounded-xl border border-dashed bg-[#060E1E] px-3.5 py-3 text-left transition-colors ${
+                          imageError
+                            ? 'border-[#FB7185]/75 hover:border-[#FB7185]'
+                            : 'border-white/22 hover:border-[#38BDF8]/65'
+                        }`}
+                      >
+                        {imageDataUrl ? (
+                          <img
+                            src={imageDataUrl}
+                            alt="Image publicitaire sélectionnée"
+                            className="h-12 w-12 shrink-0 rounded-lg object-cover border border-white/15"
+                          />
+                        ) : (
+                          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-[#0B1930] border border-white/10">
+                            <ImagePlus className="w-5 h-5 text-[#38BDF8]" aria-hidden="true" />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs sm:text-sm font-semibold text-[#F4F1EA] truncate">
+                            {imageDataUrl
+                              ? `Image prête (${Math.max(1, Math.round(estimateDataUrlBytes(imageDataUrl) / 1024))} Ko)`
+                              : 'Ajouter une image (tous formats)'}
+                          </div>
+                          <div className="text-[11px] text-[#9BB0BE] truncate">
+                            {imageDataUrl
+                              ? `${imageFitMode === 'contain' ? 'Adaptée (fond flouté)' : 'Recadrée'} · Touchez pour remplacer`
+                              : 'Recadrage ou fond flouté auto · WebP optimisé'}
+                          </div>
+                        </div>
+                      </button>
+
+                      {imageDataUrl && sourceImage && (
+                        <button
+                          type="button"
+                          onClick={() => setCropModalOpen(true)}
+                          aria-label="Ajuster le cadrage"
+                          className="inline-flex flex-col items-center justify-center gap-1 shrink-0 rounded-xl border border-white/14 bg-[#0B1930] px-3 text-[11px] font-semibold text-[#7DD3FC] hover:bg-white/10 hover:text-[#FAF8F4] transition-colors"
+                        >
+                          <Crop className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          <span>Ajuster</span>
+                        </button>
+                      )}
                     </div>
-                  </button>
                   {imageError && (
                     <p
                       role="alert"
@@ -846,6 +882,18 @@ export function CreateAdModal({
           </div>,
           document.body,
         )}
+      <AdImageCropModal
+        open={cropModalOpen}
+        img={sourceImage}
+        initialMode={imageFitMode}
+        onCancel={() => setCropModalOpen(false)}
+        onConfirm={(dataUrl, chosenMode) => {
+          setImageDataUrl(dataUrl);
+          setImageFitMode(chosenMode);
+          setImageError('');
+          setCropModalOpen(false);
+        }}
+      />
     </div>
   );
 }

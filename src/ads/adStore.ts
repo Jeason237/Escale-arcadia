@@ -464,38 +464,200 @@ export function pickSponsoredAdForRun(): PromotedAd | null {
 const MAX_AD_IMAGE_BYTES = 45 * 1024;
 const HARD_MAX_AD_IMAGE_BYTES = 70 * 1024;
 
-function encodeCanvasAdaptive(
-  img: HTMLImageElement,
-  dimension: number,
+export type AdImageFitMode = 'cover' | 'contain';
+
+export interface AdImageFramingOptions {
+  img: HTMLImageElement;
+  mode: AdImageFitMode;
+  zoom: number;
+  offsetX: number;
+  offsetY: number;
+  size?: number;
+}
+
+function encodeSourceAdaptive(
+  source: HTMLCanvasElement,
   mime: 'image/webp' | 'image/jpeg',
   qualities: number[],
 ): { dataUrl: string; bytes: number } | null {
-  const canvas = document.createElement('canvas');
-  canvas.width = dimension;
-  canvas.height = dimension;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, 0, 0, dimension, dimension);
-
-  let best: { dataUrl: string; bytes: number } | null = null;
   for (const q of qualities) {
-    const dataUrl = canvas.toDataURL(mime, q);
+    const dataUrl = source.toDataURL(mime, q);
     // Verify browser actually encoded requested mime (older Safari falls back to PNG for WebP)
     if (!dataUrl.startsWith(`data:${mime};`)) {
       return null;
     }
     const bytes = estimateDataUrlBytes(dataUrl);
-    best = { dataUrl, bytes };
     if (bytes <= MAX_AD_IMAGE_BYTES) {
-      return best;
+      return { dataUrl, bytes };
     }
   }
-  return best;
+  const fallbackDataUrl = source.toDataURL(mime, qualities[qualities.length - 1]);
+  if (!fallbackDataUrl.startsWith(`data:${mime};`)) {
+    return null;
+  }
+  return { dataUrl: fallbackDataUrl, bytes: estimateDataUrlBytes(fallbackDataUrl) };
 }
 
-export function validateAndEncodeSquareImage(file: File, size = 480): Promise<string> {
+function downscaleCanvas(source: HTMLCanvasElement, dimension: number): HTMLCanvasElement {
+  const out = document.createElement('canvas');
+  out.width = dimension;
+  out.height = dimension;
+  const ctx = out.getContext('2d');
+  if (ctx) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(source, 0, 0, dimension, dimension);
+  }
+  return out;
+}
+
+export function compressSquareCanvas(source: HTMLCanvasElement): string {
+  const targetDim = source.width;
+  // 1) Preferred crisp WebP at target size (max 480x480) with adaptive quality loop
+  let compressed = encodeSourceAdaptive(source, 'image/webp', [0.78, 0.72, 0.66, 0.6, 0.54, 0.48]);
+
+  // 2) If still heavy (ultra-noisy image), gently downscale to 400x400 WebP
+  if (compressed && compressed.bytes > HARD_MAX_AD_IMAGE_BYTES && targetDim > 400) {
+    const smallerCanvas = downscaleCanvas(source, 400);
+    const smaller = encodeSourceAdaptive(smallerCanvas, 'image/webp', [0.64, 0.56, 0.48]);
+    if (smaller && smaller.bytes < compressed.bytes) {
+      compressed = smaller;
+    }
+  }
+
+  // 3) Fallback to optimized JPEG if browser doesn't support WebP encoding
+  if (!compressed) {
+    const jpgCanvas = targetDim > 440 ? downscaleCanvas(source, 440) : source;
+    compressed = encodeSourceAdaptive(jpgCanvas, 'image/jpeg', [0.74, 0.66, 0.58, 0.5]);
+    if (!compressed) {
+      const tinyCanvas = targetDim > 380 ? downscaleCanvas(source, 380) : source;
+      compressed = encodeSourceAdaptive(tinyCanvas, 'image/jpeg', [0.55]);
+    }
+  }
+
+  if (!compressed) {
+    throw new Error('Canvas indisponible.');
+  }
+  return compressed.dataUrl;
+}
+
+export function clampCoverOffsets(params: {
+  imageWidth: number;
+  imageHeight: number;
+  zoom: number;
+  offsetX: number;
+  offsetY: number;
+  size: number;
+}): { offsetX: number; offsetY: number; drawW: number; drawH: number } {
+  const { imageWidth, imageHeight, zoom, size } = params;
+  const safeZoom = Math.max(1, Math.min(3, zoom));
+  const baseScale = Math.max(size / imageWidth, size / imageHeight);
+  const drawW = imageWidth * baseScale * safeZoom;
+  const drawH = imageHeight * baseScale * safeZoom;
+  const maxX = Math.max(0, (drawW - size) / 2);
+  const maxY = Math.max(0, (drawH - size) / 2);
+  return {
+    offsetX: Math.max(-maxX, Math.min(maxX, params.offsetX)),
+    offsetY: Math.max(-maxY, Math.min(maxY, params.offsetY)),
+    drawW,
+    drawH,
+  };
+}
+
+/**
+ * Draws a crisp square ad composition onto `ctx` (cross-browser blurred background in contain mode).
+ * Coordinates (`offsetX`, `offsetY`) are expressed in normalized units of `size`.
+ */
+export function drawSquareAdComposition(
+  ctx: CanvasRenderingContext2D,
+  options: AdImageFramingOptions,
+): void {
+  const { img, mode, zoom, size = 480 } = options;
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  if (!iw || !ih) return;
+
+  ctx.clearRect(0, 0, size, size);
+  ctx.fillStyle = '#060E1E';
+  ctx.fillRect(0, 0, size, size);
+
+  if (mode === 'contain') {
+    // Cross-browser smooth blur: draw cover-cropped tiny buffer (28px), upscale cleanly twice
+    const tiny = document.createElement('canvas');
+    tiny.width = 28;
+    tiny.height = 28;
+    const tCtx = tiny.getContext('2d');
+    if (tCtx) {
+      const bgScale = Math.max(28 / iw, 28 / ih);
+      const bw = iw * bgScale;
+      const bh = ih * bgScale;
+      tCtx.imageSmoothingEnabled = true;
+      tCtx.imageSmoothingQuality = 'high';
+      tCtx.drawImage(img, (28 - bw) / 2, (28 - bh) / 2, bw, bh);
+
+      const mid = document.createElement('canvas');
+      mid.width = 72;
+      mid.height = 72;
+      const mCtx = mid.getContext('2d');
+      if (mCtx) {
+        mCtx.imageSmoothingEnabled = true;
+        mCtx.imageSmoothingQuality = 'high';
+        mCtx.drawImage(tiny, 0, 0, 72, 72);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(mid, -size * 0.04, -size * 0.04, size * 1.08, size * 1.08);
+      } else {
+        ctx.drawImage(tiny, 0, 0, size, size);
+      }
+    }
+    // Subtle dark scrim so the foreground image pops crisply
+    ctx.fillStyle = 'rgba(4, 9, 20, 0.28)';
+    ctx.fillRect(0, 0, size, size);
+
+    const fitScale = Math.min(size / iw, size / ih);
+    const fw = iw * fitScale;
+    const fh = ih * fitScale;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, (size - fw) / 2, (size - fh) / 2, fw, fh);
+    return;
+  }
+
+  const clamped = clampCoverOffsets({
+    imageWidth: iw,
+    imageHeight: ih,
+    zoom,
+    offsetX: options.offsetX * size,
+    offsetY: options.offsetY * size,
+    size,
+  });
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(
+    img,
+    (size - clamped.drawW) / 2 + clamped.offsetX,
+    (size - clamped.drawH) / 2 + clamped.offsetY,
+    clamped.drawW,
+    clamped.drawH,
+  );
+}
+
+export function renderSquareAdImage(options: AdImageFramingOptions): string {
+  const size = options.size ?? 480;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Canvas indisponible.');
+  }
+  drawSquareAdComposition(ctx, { ...options, size });
+  return compressSquareCanvas(canvas);
+}
+
+export function readImageFileForEditor(
+  file: File,
+): Promise<{ dataUrl: string; width: number; height: number; img: HTMLImageElement }> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Impossible de lire le fichier image.'));
@@ -508,38 +670,29 @@ export function validateAndEncodeSquareImage(file: File, size = 480): Promise<st
       const img = new Image();
       img.onerror = () => reject(new Error('Format image non pris en charge.'));
       img.onload = () => {
-        if (img.width !== img.height) {
-          reject(new Error('Image non carrée (1:1 exigé).'));
-          return;
-        }
-
-        // 1) Preferred crisp WebP at target size (max 480x480) with adaptive quality loop
-        const targetDim = Math.min(size, img.width);
-        let compressed = encodeCanvasAdaptive(img, targetDim, 'image/webp', [0.78, 0.72, 0.66, 0.6, 0.54, 0.48]);
-
-        // 2) If still heavy (ultra-noisy image), gently downscale to 400x400 WebP
-        if (compressed && compressed.bytes > HARD_MAX_AD_IMAGE_BYTES && targetDim > 400) {
-          const smaller = encodeCanvasAdaptive(img, 400, 'image/webp', [0.64, 0.56, 0.48]);
-          if (smaller && smaller.bytes < compressed.bytes) {
-            compressed = smaller;
-          }
-        }
-
-        // 3) Fallback to optimized JPEG if browser doesn't support WebP encoding
-        if (!compressed) {
-          compressed =
-            encodeCanvasAdaptive(img, Math.min(440, targetDim), 'image/jpeg', [0.74, 0.66, 0.58, 0.5]) ??
-            encodeCanvasAdaptive(img, Math.min(380, targetDim), 'image/jpeg', [0.55]);
-        }
-
-        if (!compressed) {
-          reject(new Error('Canvas indisponible.'));
-          return;
-        }
-        resolve(compressed.dataUrl);
+        resolve({
+          dataUrl: result,
+          width: img.naturalWidth || img.width,
+          height: img.naturalHeight || img.height,
+          img,
+        });
       };
       img.src = result;
     };
     reader.readAsDataURL(file);
+  });
+}
+
+export function validateAndEncodeSquareImage(file: File, size = 480): Promise<string> {
+  return readImageFileForEditor(file).then(({ img, width, height }) => {
+    const targetDim = Math.min(size, Math.min(width, height));
+    return renderSquareAdImage({
+      img,
+      mode: 'cover',
+      zoom: 1,
+      offsetX: 0,
+      offsetY: 0,
+      size: targetDim,
+    });
   });
 }
