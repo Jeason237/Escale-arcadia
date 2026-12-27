@@ -104,21 +104,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<CloudProfile | null>(null);
 
+  const mergeProfile = useCallback((prev: CloudProfile | null, next: CloudProfile | null, userId: string): CloudProfile | null => {
+    if (!next) {
+      return prev?.id === userId ? prev : null;
+    }
+    if (prev && prev.id === next.id) {
+      return {
+        ...prev,
+        ...next,
+        is_admin: next.is_admin ?? prev.is_admin,
+        is_chat_banned: next.is_chat_banned ?? prev.is_chat_banned,
+        unlocked_skins: next.unlocked_skins ?? prev.unlocked_skins,
+        selected_skin: next.selected_skin ?? prev.selected_skin,
+        unlocked_avatars: next.unlocked_avatars ?? prev.unlocked_avatars,
+      };
+    }
+    return next;
+  }, []);
+
   const loadProfileForUser = useCallback(async (userId: string) => {
     await attachPendingReferralIfNeeded();
     const fetched = await fetchMyProfile(userId);
-    setProfile(fetched);
+    setProfile((prev) => mergeProfile(prev, fetched, userId));
     syncLocalIdentityFromProfile(fetched);
-  }, []);
+  }, [mergeProfile]);
 
   const refreshProfile = useCallback(async () => {
-    if (!session?.user?.id) return;
-    const fetched = await fetchMyProfile(session.user.id);
+    const userId = session?.user?.id;
+    if (!userId) return;
+    const fetched = await fetchMyProfile(userId);
     if (fetched) {
-      setProfile(fetched);
+      setProfile((prev) => mergeProfile(prev, fetched, userId));
       syncLocalIdentityFromProfile(fetched);
     }
-  }, [session?.user?.id]);
+  }, [mergeProfile, session?.user?.id]);
 
   useEffect(() => {
     if (!supabase) {
@@ -153,7 +172,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { data: sub } = supabase.auth.onAuthStateChange((event, nextSession) => {
       setSession(nextSession);
       if (nextSession?.user?.id) {
-        void loadProfileForUser(nextSession.user.id);
+        const nextUserId = nextSession.user.id;
+        setProfile((prev) => (prev && prev.id !== nextUserId ? null : prev));
+        void loadProfileForUser(nextUserId);
       } else {
         setProfile(null);
         if (event === 'SIGNED_OUT') {

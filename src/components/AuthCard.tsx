@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Eye, EyeOff, Loader2, LogIn, Mail, Sparkles, User, UserPlus } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { isValidReferralCode, normalizeReferralCode } from '../game/referralStore';
@@ -7,13 +7,14 @@ import { getPendingReferralCode, savePendingReferralCode } from '../lib/supabase
 
 interface AuthCardProps {
   compact?: boolean;
+  authPromptNonce?: number;
 }
 
 type AuthMode = 'register' | 'login';
 
-export function AuthCard({ compact = false }: AuthCardProps) {
+export function AuthCard({ compact = false, authPromptNonce = 0 }: AuthCardProps) {
   const { registerWithEmail, loginWithEmail } = useAuth();
-  const [mode, setMode] = useState<AuthMode>('register');
+  const [mode, setMode] = useState<AuthMode>(() => (authPromptNonce > 0 ? 'login' : 'register'));
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -21,6 +22,25 @@ export function AuthCard({ compact = false }: AuthCardProps) {
   const [refInput, setRefInput] = useState<string>(() => getPendingReferralCode() ?? '');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [highlighted, setHighlighted] = useState(false);
+  const cardRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (authPromptNonce <= 0) return;
+    setMode('login');
+    setErrorMsg(null);
+    setHighlighted(true);
+    const frame = window.requestAnimationFrame(() => {
+      cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const emailInput = cardRef.current?.querySelector<HTMLInputElement>('input[type="email"]');
+      emailInput?.focus({ preventScroll: true });
+    });
+    const timer = window.setTimeout(() => setHighlighted(false), 1400);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [authPromptNonce]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -85,7 +105,12 @@ export function AuthCard({ compact = false }: AuthCardProps) {
 
   return (
     <section
-      className={`rounded-2xl border border-[#F2B84B]/30 bg-gradient-to-br from-[#F2B84B]/12 via-[#081224]/92 to-[#38BDF8]/10 ${
+      ref={cardRef}
+      className={`rounded-2xl border bg-gradient-to-br from-[#F2B84B]/12 via-[#081224]/92 to-[#38BDF8]/10 transition-all duration-300 ${
+        highlighted
+          ? 'border-[#F2B84B] ring-2 ring-[#F2B84B]/55 shadow-lg shadow-[#F2B84B]/20'
+          : 'border-[#F2B84B]/30'
+      } ${
         compact ? 'p-4 space-y-3.5' : 'p-5 sm:p-6 space-y-4'
       }`}
     >

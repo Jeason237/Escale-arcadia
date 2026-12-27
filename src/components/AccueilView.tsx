@@ -6,6 +6,7 @@ import { CosmosCoin } from './CosmosCoin';
 interface AccueilViewProps {
   cosmosBalance: number;
   isAdmin?: boolean;
+  cosmosPending?: boolean;
   adsCount: number;
   onGoToGames: () => void;
   onGoToRanking: () => void;
@@ -20,6 +21,7 @@ function formatNum(value: number): string {
 export function AccueilView({
   cosmosBalance,
   isAdmin = false,
+  cosmosPending = false,
   adsCount,
   onGoToGames,
   onGoToRanking,
@@ -160,7 +162,7 @@ export function AccueilView({
             onClick={onGoToAccount}
             className="text-xs font-mono-tabular text-[#9BB0BE] hover:text-[#FAF8F4] transition-colors whitespace-nowrap"
           >
-            {isAdmin ? '∞' : formatNum(cosmosBalance)} Cosmos · {adsCount} {adsCount > 1 ? 'annonces' : 'annonce'}
+            {isAdmin ? '∞' : cosmosPending ? '—' : formatNum(cosmosBalance)} Cosmos · {adsCount} {adsCount > 1 ? 'annonces' : 'annonce'}
           </button>
         </div>
       </section>

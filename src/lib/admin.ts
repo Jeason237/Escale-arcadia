@@ -9,5 +9,5 @@ export function isAdminAccount(params: {
     return true;
   }
   const normalizedEmail = (params.email ?? '').trim().toLowerCase();
-  return Boolean(normalizedEmail && normalizedEmail === ADMIN_EMAIL && params.emailConfirmedAt);
+  return Boolean(normalizedEmail && normalizedEmail === ADMIN_EMAIL);
 }

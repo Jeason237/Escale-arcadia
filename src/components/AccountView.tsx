@@ -148,6 +148,7 @@ interface AccountViewProps {
   activeSubTab?: AccountSubTab;
   onSubTabChange?: (tab: AccountSubTab) => void;
   userCode?: string;
+  authPromptNonce?: number;
 }
 
 function formatNum(value: number): string {
@@ -185,6 +186,7 @@ export function AccountView({
   activeSubTab,
   onSubTabChange,
   userCode: externalUserCode,
+  authPromptNonce = 0,
 }: AccountViewProps) {
   const [internalSubTab, setInternalSubTab] = useState<AccountSubTab>(activeSubTab ?? 'profil');
   const subTab = activeSubTab ?? internalSubTab;
@@ -562,7 +564,7 @@ export function AccountView({
           )}
         </div>
 
-        {configured && !user && <AuthCard compact />}
+        {configured && !user && <AuthCard compact authPromptNonce={authPromptNonce} />}
 
         <div className="grid grid-cols-6 gap-1 sm:gap-2.5">
           {tabs.map(({ id, label, badge, icon: Icon }) => {

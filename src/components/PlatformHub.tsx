@@ -1,4 +1,5 @@
 import { Suspense, lazy, startTransition, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Anchor,
   Bell,
@@ -6,6 +7,7 @@ import {
   Gamepad2,
   Home,
   Infinity as InfinityIcon,
+  LogIn,
   MessageCircle,
   Play,
   User,
@@ -112,6 +114,17 @@ function formatNum(value: number): string {
   return value.toLocaleString('fr-FR');
 }
 
+const GAME_TITLES: Record<GameId, string> = {
+  phare: 'Le Phare',
+  surf: 'Marée Vive',
+  blocks: 'Blocs Cosmos',
+  cosmos2048: '2048 Cosmos',
+  snake: 'Snake Nebula',
+  brick: 'Casse-Briques',
+  flappy: 'Vol Stellaire',
+  jump: 'Jump Cosmos',
+};
+
 export function PlatformHub({
   activeTab,
   onTabChange,
@@ -126,7 +139,7 @@ export function PlatformHub({
   onPlayJump,
   onPrefetchGame,
 }: PlatformHubProps) {
-  const { configured, user, profile, isAdmin, refreshProfile } = useAuth();
+  const { configured, loading, user, profile, isAdmin, refreshProfile } = useAuth();
   const [phareImgFailed, setPhareImgFailed] = useState(false);
   const [surfImgFailed, setSurfImgFailed] = useState(false);
   const [blocksImgFailed, setBlocksImgFailed] = useState(false);
@@ -134,10 +147,12 @@ export function PlatformHub({
   const [snakeImgFailed, setSnakeImgFailed] = useState(false);
   const [extraImgFailed, setExtraImgFailed] = useState<Partial<Record<GameId, boolean>>>({});
   const [inspectTarget, setInspectTarget] = useState<GameId | null>(null);
+  const [pendingGameLaunch, setPendingGameLaunch] = useState<GameId | null>(null);
   const [createAdOpen, setCreateAdOpen] = useState(false);
   const [localCosmosBalance, setCosmosBalance] = useState<number>(() => getCosmosBalance());
   const [ads, setAds] = useState<PromotedAd[]>(() => loadPromotedAds());
   const [accountSubTab, setAccountSubTab] = useState<AccountSubTab>('profil');
+  const [authPromptNonce, setAuthPromptNonce] = useState(0);
   const [localUserCode] = useState<string>(() => getOrCreateUserCode());
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notifications, setNotifications] = useState<PlatformNotification[]>(() => loadNotifications());
@@ -149,8 +164,10 @@ export function PlatformHub({
   const [localPlayerName, setPlayerName] = useState<string>(stats.playerName || 'Joueur');
   const [chatMounted, setChatMounted] = useState<boolean>(activeTab === 'chat');
   const [accountMounted, setAccountMounted] = useState<boolean>(activeTab === 'compte');
+  const mainRef = useRef<HTMLElement | null>(null);
 
   const userCode = profile?.user_code ?? localUserCode;
+  const cosmosPending = configured && (loading || (Boolean(user) && !profile));
   const cosmosBalance = profile ? profile.cosmos_balance : localCosmosBalance;
   const playerName = profile?.display_name ?? localPlayerName;
 
@@ -254,6 +271,15 @@ export function PlatformHub({
     };
   }, []);
 
+  useEffect(() => {
+    if (!pendingGameLaunch) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPendingGameLaunch(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingGameLaunch]);
+
   const unreadNotificationsCount = notificationsEnabled
     ? notifications.filter((n) => !n.read).length
     : 0;
@@ -314,8 +340,22 @@ export function PlatformHub({
     }
   };
 
+  const scrollMainToTop = () => {
+    if (mainRef.current) {
+      mainRef.current.scrollTo({ top: 0, behavior: 'auto' });
+    }
+    window.requestAnimationFrame(() => {
+      mainRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+    });
+  };
+
   const handleTabChange = (nextTab: HubTab, targetSubTab?: AccountSubTab) => {
     prefetchHubTab(nextTab);
+    if (nextTab === 'chat') {
+      setChatMounted(true);
+    } else if (nextTab === 'compte') {
+      setAccountMounted(true);
+    }
     if (targetSubTab) {
       setAccountSubTab(targetSubTab);
     }
@@ -345,9 +385,59 @@ export function PlatformHub({
     }
   };
 
+  const openAuthLogin = () => {
+    setPendingGameLaunch(null);
+    setInspectTarget(null);
+    setNotificationsOpen(false);
+    setCreateAdOpen(false);
+    setAccountMounted(true);
+    setAccountSubTab('profil');
+    onTabChange('compte');
+    setAuthPromptNonce((n) => n + 1);
+    scrollMainToTop();
+  };
+
+  const launchGameById = (gameId: GameId) => {
+    switch (gameId) {
+      case 'phare':
+        onPlayPhare();
+        break;
+      case 'surf':
+        onPlaySurf();
+        break;
+      case 'blocks':
+        onPlayBlocks();
+        break;
+      case 'cosmos2048':
+        onPlayCosmos2048();
+        break;
+      case 'snake':
+        onPlaySnake();
+        break;
+      case 'brick':
+        onPlayBrick();
+        break;
+      case 'flappy':
+        onPlayFlappy();
+        break;
+      case 'jump':
+        onPlayJump();
+        break;
+    }
+  };
+
+  const requestPlayGame = (gameId: GameId) => {
+    if (configured && !user) {
+      setInspectTarget(null);
+      setPendingGameLaunch(gameId);
+      return;
+    }
+    launchGameById(gameId);
+  };
+
   const openCreateAdGuarded = () => {
     if (configured && !user) {
-      handleTabChange('compte', 'profil');
+      openAuthLogin();
       return;
     }
     void loadCreateAdModal();
@@ -582,7 +672,7 @@ export function PlatformHub({
       <CosmicBackdrop />
 
       {/* Compact single-row Top App Bar */}
-      <header className="relative z-20 shrink-0 border-b border-white/8 bg-[#060C18]/88 backdrop-blur-md pt-safe">
+      <header className="relative z-30 shrink-0 border-b border-white/8 bg-[#060C18]/88 backdrop-blur-md pt-safe">
         <OfflineIndicator variant="bar" />
         <div className="mx-auto flex h-13 sm:h-14 max-w-4xl items-center justify-between gap-4 px-4 sm:px-6">
           <span className="font-script text-[1.6rem] sm:text-[1.85rem] font-bold leading-none text-grad-sunset pr-1 whitespace-nowrap shrink-0">
@@ -590,11 +680,11 @@ export function PlatformHub({
           </span>
 
           <div className="flex items-center gap-2 shrink-0">
-            {configured && !user ? (
+            {configured && !loading && !user ? (
               <button
                 type="button"
-                onClick={() => handleTabChange('compte', 'profil')}
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-xl bg-[#F2B84B] text-[#0A1826] text-xs font-bold hover:bg-[#F7C766] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F2B84B]"
+                onClick={openAuthLogin}
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-xl bg-[#F2B84B] text-[#0A1826] text-xs font-bold hover:bg-[#F7C766] active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F2B84B]"
               >
                 <User className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span>Connexion</span>
@@ -609,7 +699,9 @@ export function PlatformHub({
                 >
                   <CosmosCoin size={17} />
                   {isAdmin ? (
-                    <InfinityIcon className="w-4 h-4 stroke-[2.6]" aria-hidden="true" />
+                    <InfinityIcon className="w-4 h-4 stroke-[2.6] shrink-0" aria-hidden="true" />
+                  ) : cosmosPending ? (
+                    <span>—</span>
                   ) : (
                     <span>{formatNum(cosmosBalance)}</span>
                   )}
@@ -650,6 +742,7 @@ export function PlatformHub({
 
       {/* Main View Content (fixed flex container for live Chat, scrollable for Hub tabs) */}
       <main
+        ref={mainRef}
         className={
           activeTab === 'chat'
             ? 'relative z-10 flex flex-1 min-h-0 flex-col overflow-hidden px-4 sm:px-6 pt-4 sm:pt-5 pb-[calc(5.25rem+max(0.75rem,env(safe-area-inset-bottom)))]'
@@ -671,7 +764,7 @@ export function PlatformHub({
                 userCode={userCode}
                 avatarId={avatarId}
                 isActive={activeTab === 'chat'}
-                onOpenAuth={() => handleTabChange('compte', 'profil')}
+                onOpenAuth={openAuthLogin}
               />
             </Suspense>
           </div>
@@ -684,6 +777,7 @@ export function PlatformHub({
               <AccueilView
                 cosmosBalance={cosmosBalance}
                 isAdmin={isAdmin}
+                cosmosPending={cosmosPending}
                 adsCount={ads.length}
                 onGoToGames={() => handleTabChange('jeu')}
                 onGoToRanking={() => handleTabChange('compte', 'classement')}
@@ -722,7 +816,7 @@ export function PlatformHub({
                       <div className="mt-2.5 flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={onPlayPhare}
+                          onClick={() => requestPlayGame('phare')}
                           onPointerEnter={() => onPrefetchGame?.('phare')}
                           onPointerDown={() => onPrefetchGame?.('phare')}
                           onTouchStart={() => onPrefetchGame?.('phare')}
@@ -759,7 +853,7 @@ export function PlatformHub({
                       <div className="mt-2 flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={onPlaySurf}
+                          onClick={() => requestPlayGame('surf')}
                           onPointerEnter={() => onPrefetchGame?.('surf')}
                           onPointerDown={() => onPrefetchGame?.('surf')}
                           onTouchStart={() => onPrefetchGame?.('surf')}
@@ -796,7 +890,7 @@ export function PlatformHub({
                       <div className="mt-2 flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={onPlayBlocks}
+                          onClick={() => requestPlayGame('blocks')}
                           onPointerEnter={() => onPrefetchGame?.('blocks')}
                           onPointerDown={() => onPrefetchGame?.('blocks')}
                           onTouchStart={() => onPrefetchGame?.('blocks')}
@@ -833,7 +927,7 @@ export function PlatformHub({
                       <div className="mt-2 flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={onPlayCosmos2048}
+                          onClick={() => requestPlayGame('cosmos2048')}
                           onPointerEnter={() => onPrefetchGame?.('cosmos2048')}
                           onPointerDown={() => onPrefetchGame?.('cosmos2048')}
                           onTouchStart={() => onPrefetchGame?.('cosmos2048')}
@@ -870,7 +964,7 @@ export function PlatformHub({
                       <div className="mt-2 flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={onPlaySnake}
+                          onClick={() => requestPlayGame('snake')}
                           onPointerEnter={() => onPrefetchGame?.('snake')}
                           onPointerDown={() => onPrefetchGame?.('snake')}
                           onTouchStart={() => onPrefetchGame?.('snake')}
@@ -917,7 +1011,7 @@ export function PlatformHub({
                         <div className="mt-2 flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={game.onPlay}
+                            onClick={() => requestPlayGame(game.id)}
                             onPointerEnter={() => onPrefetchGame?.(game.id)}
                             onPointerDown={() => onPrefetchGame?.(game.id)}
                             onTouchStart={() => onPrefetchGame?.(game.id)}
@@ -960,17 +1054,18 @@ export function PlatformHub({
                   ads={ads}
                   onAdsUpdated={setAds}
                   onOpenCreateAd={openCreateAdGuarded}
-                  onPlayPhare={onPlayPhare}
-                  onPlaySurf={onPlaySurf}
-                  onPlayBlocks={onPlayBlocks}
-                  onPlayCosmos2048={onPlayCosmos2048}
-                  onPlaySnake={onPlaySnake}
-                  onPlayBrick={onPlayBrick}
-                  onPlayFlappy={onPlayFlappy}
-                  onPlayJump={onPlayJump}
+                  onPlayPhare={() => requestPlayGame('phare')}
+                  onPlaySurf={() => requestPlayGame('surf')}
+                  onPlayBlocks={() => requestPlayGame('blocks')}
+                  onPlayCosmos2048={() => requestPlayGame('cosmos2048')}
+                  onPlaySnake={() => requestPlayGame('snake')}
+                  onPlayBrick={() => requestPlayGame('brick')}
+                  onPlayFlappy={() => requestPlayGame('flappy')}
+                  onPlayJump={() => requestPlayGame('jump')}
                   activeSubTab={accountSubTab}
                   onSubTabChange={setAccountSubTab}
                   userCode={userCode}
+                  authPromptNonce={authPromptNonce}
                 />
               </div>
             )}
@@ -1121,13 +1216,9 @@ export function PlatformHub({
                 type="button"
                 onClick={() => {
                   const target = inspectTarget;
-                  setInspectTarget(null);
-                  if (inspectedExtra) inspectedExtra.onPlay();
-                  else if (target === 'phare') onPlayPhare();
-                  else if (target === 'surf') onPlaySurf();
-                  else if (target === 'blocks') onPlayBlocks();
-                  else if (target === 'cosmos2048') onPlayCosmos2048();
-                  else onPlaySnake();
+                  if (target) {
+                    requestPlayGame(target);
+                  }
                 }}
                 className={`mt-5 w-full inline-flex items-center justify-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
                   inspectedExtra
@@ -1164,6 +1255,66 @@ export function PlatformHub({
           />
         </Suspense>
       )}
+
+      {/* Guest Game Launch Confirmation Modal */}
+      {pendingGameLaunch &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-[#040914]/84 backdrop-blur-sm"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="guest-launch-title"
+            aria-describedby="guest-launch-desc"
+            onClick={() => setPendingGameLaunch(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm rounded-2xl border border-[#F2B84B]/30 bg-[#091526] p-5 sm:p-6 text-[#F4F1EA] shadow-2xl shadow-black/70 space-y-5"
+            >
+              <div className="space-y-2">
+                <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[#F2B84B]/15 text-[#F2B84B]">
+                  <User className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <h3
+                  id="guest-launch-title"
+                  className="font-editorial text-xl font-bold text-[#FAF8F4]"
+                >
+                  Vous n’êtes pas connecté
+                </h3>
+                <p
+                  id="guest-launch-desc"
+                  className="text-sm leading-relaxed text-[#CBD6DE]"
+                >
+                  En lançant <strong className="text-[#FAF8F4]">{GAME_TITLES[pendingGameLaunch]}</strong> sans compte, vos gains (Cosmos, XP et progression au classement) ne seront pas comptabilisés ni sauvegardés.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const gameId = pendingGameLaunch;
+                    setPendingGameLaunch(null);
+                    launchGameById(gameId);
+                  }}
+                  className="flex-1 min-h-[44px] px-4 rounded-xl border border-white/14 bg-white/8 text-sm font-semibold text-[#E2E8F0] hover:bg-white/14 hover:text-[#FAF8F4] transition-colors whitespace-nowrap"
+                >
+                  Pas grave
+                </button>
+                <button
+                  type="button"
+                  onClick={openAuthLogin}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl bg-[#F2B84B] text-[#0A1826] text-sm font-bold hover:bg-[#F7C766] transition-colors whitespace-nowrap"
+                >
+                  <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Se connecter</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
 
       {/* Notifications Modal */}
       {notificationsOpen && (!configured || user) && (
