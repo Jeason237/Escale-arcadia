@@ -66,6 +66,7 @@ import { AccueilView } from './AccueilView';
 import { CosmicBackdrop } from './CosmicBackdrop';
 import { CosmosCoin } from './CosmosCoin';
 import { OfflineIndicator } from './OfflineIndicator';
+import { PWAInstallBanner } from './PWAInstallBanner';
 
 const loadChatView = () => import('./ChatView');
 const loadGamePollSection = () => import('./GamePollSection');
@@ -1335,6 +1336,8 @@ export function PlatformHub({
           />
         </Suspense>
       )}
+      {/* Automatic PWA Install Banner (Accueil & Jeu, hidden when installed or dismissed) */}
+      <PWAInstallBanner visible={activeTab === 'accueil' || activeTab === 'jeu'} />
     </div>
   );
 }

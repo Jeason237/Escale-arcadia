@@ -24,7 +24,7 @@ if (typeof window !== 'undefined') {
   globalInstalled = isStandaloneInit();
 
   window.addEventListener('beforeinstallprompt', (e: Event) => {
-    e.preventDefault();
+    // Do not call preventDefault() so Chromium can also display its native automatic install banner.
     globalDeferredPrompt = e as BeforeInstallPromptEvent;
     notifyListeners();
   });
@@ -68,18 +68,24 @@ export function usePWAInstall() {
     };
   }, []);
 
-  const install = async () => {
+  const install = async (): Promise<boolean> => {
     if (!globalDeferredPrompt) return false;
     const promptEvent = globalDeferredPrompt;
-    await promptEvent.prompt();
-    const { outcome } = await promptEvent.userChoice;
-    if (outcome === 'accepted') {
-      globalInstalled = true;
+    try {
+      await promptEvent.prompt();
+      const { outcome } = await promptEvent.userChoice;
       globalDeferredPrompt = null;
+      if (outcome === 'accepted') {
+        globalInstalled = true;
+        notifyListeners();
+        return true;
+      }
       notifyListeners();
-      return true;
+      return false;
+    } catch {
+      // Some Chromium builds block prompt() if preventDefault() wasn't called; caller can open the short guide.
+      return false;
     }
-    return false;
   };
 
   return {
